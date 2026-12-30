@@ -37,7 +37,10 @@ mod pal {
     pub const EDITOR_LINE_HI: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
     pub const EDITOR_LINENO: Color32 = Color32::from_rgb(0x6e, 0x76, 0x81);
     pub const EDITOR_LINENO_ACT: Color32 = Color32::from_rgb(0xc6, 0xc6, 0xc6);
-    pub const EDITOR_FIND_BG: Color32 = Color32::from_rgb(0x61, 0x4a, 0x1f);
+    pub const EDITOR_FIND_BG: Color32 = Color32::from_rgb(0x4d, 0x3b, 0x1b);
+    pub const EDITOR_FIND_ACT: Color32 = Color32::from_rgb(0x8f, 0x62, 0x1e);
+    pub const EDITOR_GUIDE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
+    pub const EDITOR_GUIDE_ACT: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
 
     pub const SYN_TEXT: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd4);
     pub const SYN_KW: Color32 = Color32::from_rgb(0xc5, 0x86, 0xc0);
@@ -531,10 +534,18 @@ struct QuickHdrApp {
     output_dirty: bool,
     output_rev: u64,
     output_line_starts: Vec<usize>,
-    cached_galley: Option<(u64, String, Arc<egui::Galley>)>,
+    output_indent_levels: Vec<u16>,
+    cached_galley: Option<(u64, String, usize, Arc<egui::Galley>)>,
+    search_cache_key: (u64, String),
+    search_matches: Vec<(usize, usize)>,
+    current_match_idx: usize,
+    pending_jump_to_match: bool,
+    editor_read_only: bool,
+    show_line_numbers: bool,
+    show_indent_guides: bool,
+    block_cursor: bool,
     editor_cursor_line: usize,
     editor_cursor_col: usize,
-    editor_match_count: usize,
     editor_tab_name: String,
     focus_find_next_frame: bool,
     summary: String,
@@ -583,10 +594,18 @@ impl Default for QuickHdrApp {
             output_dirty: false,
             output_rev: 0,
             output_line_starts: vec![0],
+            output_indent_levels: vec![0],
             cached_galley: None,
+            search_cache_key: (u64::MAX, String::new()),
+            search_matches: Vec::new(),
+            current_match_idx: 0,
+            pending_jump_to_match: false,
+            editor_read_only: true,
+            show_line_numbers: true,
+            show_indent_guides: true,
+            block_cursor: false,
             editor_cursor_line: 1,
             editor_cursor_col: 1,
-            editor_match_count: 0,
             editor_tab_name: String::new(),
             focus_find_next_frame: false,
             summary: String::new(),
@@ -779,7 +798,12 @@ impl QuickHdrApp {
                         self.output_dirty = false;
                         self.output_rev = self.output_rev.wrapping_add(1);
                         self.output_line_starts = compute_line_starts(&self.output);
+                        self.output_indent_levels = compute_indent_levels(&self.output);
                         self.cached_galley = None;
+                        self.search_cache_key = (u64::MAX, String::new());
+                        self.search_matches.clear();
+                        self.current_match_idx = 0;
+                        self.pending_jump_to_match = false;
                         self.editor_cursor_line = 1;
                         self.editor_cursor_col = 1;
                         if let Some(list) = types {
@@ -1611,6 +1635,27 @@ impl eframe::App for QuickHdrApp {
                 }
 
                 ui.add_space(4.0);
+                ui.collapsing(RichText::new("Editor").size(13.0).color(pal::TEXT_DIM), |ui| {
+                    for (flag, label) in [
+                        (&mut self.editor_read_only, "Read-only"),
+                        (&mut self.show_line_numbers, "Line numbers"),
+                        (&mut self.show_indent_guides, "Indent guides"),
+                        (&mut self.block_cursor, "Block cursor"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            let cb = draw_pixel_checkbox(ui, *flag);
+                            let lbl = ui.selectable_label(
+                                false,
+                                RichText::new(label).size(13.0).color(pal::TEXT),
+                            );
+                            if cb.clicked() || lbl.clicked() {
+                                *flag = !*flag;
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(4.0);
                 ui.collapsing(RichText::new("Advanced").size(13.0).color(pal::TEXT_DIM), |ui| {
                     ui.label(RichText::new("Symbol server").size(12.0).color(pal::TEXT_DIM));
                     ui.add(
@@ -1722,8 +1767,32 @@ impl eframe::App for QuickHdrApp {
             });
 
         let find_shortcut = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F));
+        let f3_next = ctx.input(|i| !i.modifiers.shift && i.key_pressed(egui::Key::F3));
+        let f3_prev = ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F3));
         if find_shortcut {
             self.focus_find_next_frame = true;
+        }
+
+        // Keep search matches index in sync (only recomputed when output or query changes).
+        let search_needle = self.search.trim().to_ascii_lowercase();
+        if self.search_cache_key.0 != self.output_rev || self.search_cache_key.1 != search_needle {
+            self.search_cache_key = (self.output_rev, search_needle.clone());
+            self.search_matches = find_all_char_matches(&self.output, &search_needle);
+            self.current_match_idx = 0;
+            self.cached_galley = None;
+            if !self.search_matches.is_empty() {
+                self.pending_jump_to_match = true;
+            }
+        }
+        if f3_next && !self.search_matches.is_empty() {
+            self.current_match_idx = (self.current_match_idx + 1) % self.search_matches.len();
+            self.pending_jump_to_match = true;
+            self.cached_galley = None;
+        } else if f3_prev && !self.search_matches.is_empty() {
+            let len = self.search_matches.len();
+            self.current_match_idx = (self.current_match_idx + len - 1) % len;
+            self.pending_jump_to_match = true;
+            self.cached_galley = None;
         }
 
         egui::CentralPanel::default()
@@ -1805,7 +1874,7 @@ impl eframe::App for QuickHdrApp {
                     if pixel_button(
                         ui,
                         "Save as",
-                        Vec2::new(76.0, 24.0),
+                        Vec2::new(74.0, 24.0),
                         pal::BG_SURFACE,
                         pal::BG_SURFACE_HI,
                         pal::BEVEL_HI,
@@ -1821,7 +1890,7 @@ impl eframe::App for QuickHdrApp {
                     if pixel_button(
                         ui,
                         if copied { "Copied" } else { "Copy" },
-                        Vec2::new(68.0, 24.0),
+                        Vec2::new(66.0, 24.0),
                         if copied { pal::SAGE_BG } else { pal::BG_SURFACE },
                         pal::BG_SURFACE_HI,
                         if copied { pal::SAGE } else { pal::BEVEL_HI },
@@ -1835,21 +1904,61 @@ impl eframe::App for QuickHdrApp {
                         self.copied_until = Some(Instant::now() + Duration::from_secs(1));
                     }
 
-                    ui.add_space(6.0);
-                    if !self.search.trim().is_empty() && !self.output.is_empty() {
+                    ui.add_space(4.0);
+                    let has_matches = !self.search_matches.is_empty();
+                    if pixel_button(
+                        ui,
+                        ">",
+                        Vec2::new(24.0, 24.0),
+                        pal::BG_SURFACE,
+                        pal::BG_SURFACE_HI,
+                        pal::BEVEL_HI,
+                        pal::BEVEL_LO,
+                        pal::TEXT,
+                        has_matches,
+                    )
+                    .clicked()
+                    {
+                        self.current_match_idx = (self.current_match_idx + 1) % self.search_matches.len();
+                        self.pending_jump_to_match = true;
+                        self.cached_galley = None;
+                    }
+                    if pixel_button(
+                        ui,
+                        "<",
+                        Vec2::new(24.0, 24.0),
+                        pal::BG_SURFACE,
+                        pal::BG_SURFACE_HI,
+                        pal::BEVEL_HI,
+                        pal::BEVEL_LO,
+                        pal::TEXT,
+                        has_matches,
+                    )
+                    .clicked()
+                    {
+                        let len = self.search_matches.len();
+                        self.current_match_idx = (self.current_match_idx + len - 1) % len;
+                        self.pending_jump_to_match = true;
+                        self.cached_galley = None;
+                    }
+
+                    if !search_needle.is_empty() && !self.output.is_empty() {
+                        let txt = if has_matches {
+                            format!("{}/{}", self.current_match_idx + 1, self.search_matches.len())
+                        } else {
+                            "0/0".to_string()
+                        };
                         ui.label(
-                            RichText::new(format!("{} found", self.editor_match_count))
+                            RichText::new(txt)
                                 .size(12.0)
-                                .color(if self.editor_match_count > 0 {
-                                    pal::OCHRE
-                                } else {
-                                    pal::BRICK
-                                }),
+                                .color(if has_matches { pal::OCHRE } else { pal::BRICK }),
                         );
                     }
+
                     let find_resp = ui.add(
                         TextEdit::singleline(&mut self.search)
-                            .desired_width(175.0)
+                            .id_salt("editor_find_box")
+                            .desired_width(165.0)
                             .margin(Margin::symmetric(7, 3))
                             .font(FontId::new(13.0, FontFamily::Monospace))
                             .hint_text("Find (Ctrl+F)"),
@@ -1857,6 +1966,20 @@ impl eframe::App for QuickHdrApp {
                     if self.focus_find_next_frame {
                         find_resp.request_focus();
                         self.focus_find_next_frame = false;
+                    }
+                    if find_resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if has_matches {
+                            let shift = ctx.input(|i| i.modifiers.shift);
+                            let len = self.search_matches.len();
+                            self.current_match_idx = if shift {
+                                (self.current_match_idx + len - 1) % len
+                            } else {
+                                (self.current_match_idx + 1) % len
+                            };
+                            self.pending_jump_to_match = true;
+                            self.cached_galley = None;
+                        }
+                        find_resp.request_focus();
                     }
                 });
 
@@ -1884,9 +2007,20 @@ impl eframe::App for QuickHdrApp {
                     });
                 } else {
                     let font_id = FontId::new(14.5, FontFamily::Monospace);
+                    let char_w = ui
+                        .painter()
+                        .layout_no_wrap("0".to_string(), font_id.clone(), pal::TEXT)
+                        .size()
+                        .x
+                        .max(7.0);
                     let total_lines = self.output_line_starts.len().max(1);
                     let digits = total_lines.to_string().len().max(3);
-                    let gutter_w = (digits as f32) * 9.0 + 24.0;
+                    let gutter_w = if self.show_line_numbers {
+                        (digits as f32) * 9.0 + 24.0
+                    } else {
+                        0.0
+                    };
+                    let editor_pad_x = 12.0;
 
                     let mut editor_ui = ui.new_child(
                         egui::UiBuilder::new()
@@ -1906,125 +2040,256 @@ impl eframe::App for QuickHdrApp {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                                // Left line-number gutter
+                                // Left line-number gutter (zero width when disabled)
                                 let gutter_left = ui.cursor().left();
                                 let gutter_top = ui.cursor().top();
                                 let gutter_min_h = editor_h;
-                                let (gutter_rect, _) = ui.allocate_exact_size(
-                                    Vec2::new(gutter_w, gutter_min_h),
-                                    Sense::hover(),
-                                );
+                                let gutter_rect = if self.show_line_numbers {
+                                    ui.allocate_exact_size(
+                                        Vec2::new(gutter_w, gutter_min_h),
+                                        Sense::hover(),
+                                    )
+                                    .0
+                                } else {
+                                    Rect::from_min_size(Pos2::new(gutter_left, gutter_top), Vec2::ZERO)
+                                };
 
-                                // Right horizontally-scrollable editable code surface
+                                // Right horizontally-scrollable code surface
                                 let code_avail_w = (editor_w - gutter_w - 14.0).max(120.0);
                                 let out_rev = self.output_rev;
-                                let search_needle = self.search.trim().to_ascii_lowercase();
+                                let active_match_range = self
+                                    .search_matches
+                                    .get(self.current_match_idx)
+                                    .copied();
+                                let active_match_idx = self.current_match_idx;
+                                let search_q = search_needle.clone();
                                 let cached_galley = &mut self.cached_galley;
-                                let mut match_count = self.editor_match_count;
                                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
                                     let text = buf.as_str();
-                                    if let Some((rev, q, g)) = cached_galley.as_ref()
+                                    if let Some((rev, q, mi, g)) = cached_galley.as_ref()
                                         && *rev == out_rev
-                                        && *q == search_needle
+                                        && *q == search_q
+                                        && *mi == active_match_idx
                                     {
                                         return Arc::clone(g);
                                     }
-                                    let (job, hits) = build_c_editor_job(text, &font_id, &search_needle);
-                                    match_count = hits;
+                                    let job = build_c_editor_job(text, &font_id, &search_q, active_match_range);
                                     let galley = ui.painter().layout_job(job);
-                                    *cached_galley = Some((out_rev, search_needle.clone(), Arc::clone(&galley)));
+                                    *cached_galley = Some((out_rev, search_q.clone(), active_match_idx, Arc::clone(&galley)));
                                     galley
                                 };
+
+                                let editor_id = ui.scope_id().with("code_editor");
+                                let jump_target = if self.pending_jump_to_match {
+                                    active_match_range
+                                } else {
+                                    None
+                                };
+                                let read_only = self.editor_read_only;
+                                let block_cursor = self.block_cursor;
+                                let show_indent_guides = self.show_indent_guides;
+                                let show_line_numbers = self.show_line_numbers;
+                                let indent_levels = &self.output_indent_levels;
+                                let line_starts = &self.output_line_starts;
+
+                                // Apply jump cursor range BEFORE TextEdit renders so selection updates cleanly
+                                if let Some((ms, me)) = jump_target {
+                                    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
+                                        .unwrap_or_default();
+                                    let c1 = egui::text::CCursor::new(ms);
+                                    let c2 = egui::text::CCursor::new(me);
+                                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(c1, c2)));
+                                    state.store(ui.ctx(), editor_id);
+                                }
 
                                 let h_out = ScrollArea::horizontal()
                                     .id_salt("editor_hscroll")
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        TextEdit::multiline(&mut self.output)
-                                            .id_salt("code_editor")
-                                            .code_editor()
-                                            .frame(egui::Frame::NONE)
-                                            .background_color(pal::EDITOR_BG)
-                                            .margin(Margin::symmetric(12, 8))
-                                            .desired_width(code_avail_w)
-                                            .desired_rows(1)
-                                            .min_size(Vec2::new(code_avail_w, editor_h))
-                                            .layouter(&mut layouter)
-                                            .show(ui)
-                                    });
+                                        let prev_cursor_color = ui.visuals().text_cursor.stroke.color;
+                                        if block_cursor {
+                                            ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
+                                        }
 
-                                let edit_out = h_out.inner;
-                                self.editor_match_count = match_count;
-                                if edit_out.response.changed() {
-                                    text_changed = true;
-                                }
+                                        let edit_out = if read_only {
+                                            let mut ro_text = self.output.as_str();
+                                            TextEdit::multiline(&mut ro_text)
+                                                .id(editor_id)
+                                                .code_editor()
+                                                .frame(egui::Frame::NONE)
+                                                .background_color(pal::EDITOR_BG)
+                                                .margin(Margin::symmetric(editor_pad_x as i8, 8))
+                                                .desired_width(code_avail_w)
+                                                .desired_rows(1)
+                                                .min_size(Vec2::new(code_avail_w, editor_h))
+                                                .layouter(&mut layouter)
+                                                .show(ui)
+                                        } else {
+                                            TextEdit::multiline(&mut self.output)
+                                                .id(editor_id)
+                                                .code_editor()
+                                                .frame(egui::Frame::NONE)
+                                                .background_color(pal::EDITOR_BG)
+                                                .margin(Margin::symmetric(editor_pad_x as i8, 8))
+                                                .desired_width(code_avail_w)
+                                                .desired_rows(1)
+                                                .min_size(Vec2::new(code_avail_w, editor_h))
+                                                .layouter(&mut layouter)
+                                                .show(ui)
+                                        };
 
-                                let active_line_0 = if let Some(cr) = edit_out.cursor_range {
-                                    let (ln, col) = char_idx_to_line_col(&self.output_line_starts, cr.primary.index.into());
-                                    new_cursor_pos = Some((ln + 1, col + 1));
-                                    Some(ln)
-                                } else {
-                                    None
-                                };
+                                        if block_cursor {
+                                            ui.visuals_mut().text_cursor.stroke.color = prev_cursor_color;
+                                        }
 
-                                let full_h = (edit_out.galley.size().y + 24.0).max(gutter_min_h);
-                                let full_gutter_rect = Rect::from_min_size(
-                                    Pos2::new(gutter_left, gutter_top),
-                                    Vec2::new(gutter_w, full_h),
-                                );
-                                if full_h > gutter_rect.height() {
-                                    let _ = ui.allocate_rect(full_gutter_rect, Sense::hover());
-                                }
+                                        // Compute active line/col from cursor
+                                        let active_line_0 = edit_out.cursor_range.map(|cr| {
+                                            let (ln, col) = char_idx_to_line_col(line_starts, cr.primary.index.into());
+                                            new_cursor_pos = Some((ln + 1, col + 1));
+                                            ln
+                                        });
 
-                                let gp = ui.painter().with_clip_rect(
-                                    full_gutter_rect.intersect(body_rect),
-                                );
-                                gp.rect_filled(full_gutter_rect, CornerRadius::ZERO, pal::EDITOR_GUTTER);
-                                gp.rect_filled(
-                                    Rect::from_min_size(
-                                        Pos2::new(full_gutter_rect.right() - 1.0, full_gutter_rect.top()),
-                                        Vec2::new(1.0, full_gutter_rect.height()),
-                                    ),
-                                    CornerRadius::ZERO,
-                                    pal::EDITOR_GUTTER_BORDER,
-                                );
+                                        // Scroll to active search match when requested
+                                        if let Some((ms, _)) = jump_target {
+                                            let mrect = edit_out.galley.pos_from_cursor(egui::text::CCursor::new(ms));
+                                            let world_rect = mrect.translate(edit_out.galley_pos.to_vec2()).expand2(Vec2::new(40.0, 60.0));
+                                            ui.scroll_to_rect(world_rect, Some(Align::Center));
+                                        }
 
-                                let clip_top = body_rect.top();
-                                let clip_bot = body_rect.bottom();
-                                let origin_y = edit_out.galley_pos.y;
-                                let mut logical_line = 0usize;
-                                let mut first_row_of_line = true;
+                                        // Paint vertical indent guide lines (VSCode style)
+                                        if show_indent_guides {
+                                            let active_depth = active_line_0
+                                                .and_then(|ln| indent_levels.get(ln).copied())
+                                                .unwrap_or(0);
+                                            let guide_clip = ui.clip_rect().intersect(body_rect);
+                                            let ep = ui.painter().with_clip_rect(guide_clip);
+                                            let gx0 = edit_out.galley_pos.x;
+                                            let oy = edit_out.galley_pos.y;
+                                            let step = char_w * 4.0;
+                                            let mut lline = 0usize;
+                                            let mut first_row = true;
+                                            for placed in &edit_out.galley.rows {
+                                                let ry = oy + placed.pos.y;
+                                                let rh = placed.rect().height().max(16.0);
+                                                if first_row && ry + rh >= guide_clip.top() && ry <= guide_clip.bottom() {
+                                                    let depth = indent_levels.get(lline).copied().unwrap_or(0);
+                                                    for d in 0..depth {
+                                                        let x = (gx0 + d as f32 * step).floor() + 0.5;
+                                                        let is_act = active_depth > 0 && d + 1 == active_depth;
+                                                        let col = if is_act {
+                                                            pal::EDITOR_GUIDE_ACT
+                                                        } else {
+                                                            pal::EDITOR_GUIDE
+                                                        };
+                                                        ep.rect_filled(
+                                                            Rect::from_min_size(Pos2::new(x, ry), Vec2::new(1.0, rh)),
+                                                            CornerRadius::ZERO,
+                                                            col,
+                                                        );
+                                                    }
+                                                }
+                                                first_row = placed.ends_with_newline;
+                                                if placed.ends_with_newline {
+                                                    lline += 1;
+                                                }
+                                            }
+                                        }
 
-                                for placed in &edit_out.galley.rows {
-                                    let row_y = origin_y + placed.pos.y;
-                                    let row_h = placed.rect().height().max(16.0);
-                                    if first_row_of_line && row_y + row_h >= clip_top && row_y <= clip_bot {
-                                        let is_act = active_line_0 == Some(logical_line);
-                                        if is_act {
-                                            gp.rect_filled(
-                                                Rect::from_min_size(
-                                                    Pos2::new(full_gutter_rect.left(), row_y),
-                                                    Vec2::new(full_gutter_rect.width() - 1.0, row_h),
-                                                ),
+                                        // Paint block cursor when enabled and editor has focus
+                                        if block_cursor
+                                            && edit_out.response.has_focus()
+                                            && let Some(cr) = edit_out.cursor_range
+                                        {
+                                            let c_rect = edit_out.galley.pos_from_cursor(cr.primary);
+                                            let b_rect = Rect::from_min_size(
+                                                edit_out.galley_pos + c_rect.min.to_vec2(),
+                                                Vec2::new(char_w.max(8.0), c_rect.height().max(16.0)),
+                                            );
+                                            let bp = ui.painter().with_clip_rect(ui.clip_rect().intersect(body_rect));
+                                            bp.rect_filled(
+                                                b_rect,
                                                 CornerRadius::ZERO,
-                                                pal::EDITOR_LINE_HI,
+                                                Color32::from_rgba_unmultiplied(0xe6, 0xe1, 0xd3, 120),
+                                            );
+                                            bp.rect_stroke(
+                                                b_rect,
+                                                CornerRadius::ZERO,
+                                                Stroke::new(1.0, pal::TEXT),
+                                                StrokeKind::Inside,
                                             );
                                         }
-                                        gp.text(
-                                            Pos2::new(full_gutter_rect.right() - 10.0, row_y + row_h * 0.5),
-                                            egui::Align2::RIGHT_CENTER,
-                                            (logical_line + 1).to_string(),
-                                            FontId::new(13.0, FontFamily::Monospace),
-                                            if is_act {
-                                                pal::EDITOR_LINENO_ACT
-                                            } else {
-                                                pal::EDITOR_LINENO
-                                            },
-                                        );
+
+                                        (edit_out, active_line_0)
+                                    });
+
+                                let (edit_out, active_line_0) = h_out.inner;
+                                if !read_only && edit_out.response.changed() {
+                                    text_changed = true;
+                                }
+                                if jump_target.is_some() {
+                                    self.pending_jump_to_match = false;
+                                }
+
+                                if show_line_numbers {
+                                    let full_h = (edit_out.galley.size().y + 24.0).max(gutter_min_h);
+                                    let full_gutter_rect = Rect::from_min_size(
+                                        Pos2::new(gutter_left, gutter_top),
+                                        Vec2::new(gutter_w, full_h),
+                                    );
+                                    if full_h > gutter_rect.height() {
+                                        let _ = ui.allocate_rect(full_gutter_rect, Sense::hover());
                                     }
-                                    first_row_of_line = placed.ends_with_newline;
-                                    if placed.ends_with_newline {
-                                        logical_line += 1;
+
+                                    let gp = ui.painter().with_clip_rect(
+                                        full_gutter_rect.intersect(body_rect),
+                                    );
+                                    gp.rect_filled(full_gutter_rect, CornerRadius::ZERO, pal::EDITOR_GUTTER);
+                                    gp.rect_filled(
+                                        Rect::from_min_size(
+                                            Pos2::new(full_gutter_rect.right() - 1.0, full_gutter_rect.top()),
+                                            Vec2::new(1.0, full_gutter_rect.height()),
+                                        ),
+                                        CornerRadius::ZERO,
+                                        pal::EDITOR_GUTTER_BORDER,
+                                    );
+
+                                    let clip_top = body_rect.top();
+                                    let clip_bot = body_rect.bottom();
+                                    let origin_y = edit_out.galley_pos.y;
+                                    let mut logical_line = 0usize;
+                                    let mut first_row_of_line = true;
+
+                                    for placed in &edit_out.galley.rows {
+                                        let row_y = origin_y + placed.pos.y;
+                                        let row_h = placed.rect().height().max(16.0);
+                                        if first_row_of_line && row_y + row_h >= clip_top && row_y <= clip_bot {
+                                            let is_act = active_line_0 == Some(logical_line);
+                                            if is_act {
+                                                gp.rect_filled(
+                                                    Rect::from_min_size(
+                                                        Pos2::new(full_gutter_rect.left(), row_y),
+                                                        Vec2::new(full_gutter_rect.width() - 1.0, row_h),
+                                                    ),
+                                                    CornerRadius::ZERO,
+                                                    pal::EDITOR_LINE_HI,
+                                                );
+                                            }
+                                            gp.text(
+                                                Pos2::new(full_gutter_rect.right() - 10.0, row_y + row_h * 0.5),
+                                                egui::Align2::RIGHT_CENTER,
+                                                (logical_line + 1).to_string(),
+                                                FontId::new(13.0, FontFamily::Monospace),
+                                                if is_act {
+                                                    pal::EDITOR_LINENO_ACT
+                                                } else {
+                                                    pal::EDITOR_LINENO
+                                                },
+                                            );
+                                        }
+                                        first_row_of_line = placed.ends_with_newline;
+                                        if placed.ends_with_newline {
+                                            logical_line += 1;
+                                        }
                                     }
                                 }
                             });
@@ -2034,6 +2299,7 @@ impl eframe::App for QuickHdrApp {
                         self.output_dirty = true;
                         self.output_rev = self.output_rev.wrapping_add(1);
                         self.output_line_starts = compute_line_starts(&self.output);
+                        self.output_indent_levels = compute_indent_levels(&self.output);
                         self.cached_galley = None;
                     }
                     if let Some((ln, col)) = new_cursor_pos {
@@ -2060,7 +2326,7 @@ impl eframe::App for QuickHdrApp {
                         .max_rect(sb_rect.shrink2(Vec2::new(10.0, 0.0)))
                         .layout(egui::Layout::left_to_right(Align::Center)),
                 );
-                sb_ui.spacing_mut().item_spacing.x = 14.0;
+                sb_ui.spacing_mut().item_spacing.x = 12.0;
                 if !self.output.is_empty() {
                     sb_ui.label(
                         RichText::new(format!(
@@ -2070,6 +2336,34 @@ impl eframe::App for QuickHdrApp {
                         .size(12.0)
                         .color(pal::TEXT_DIM),
                     );
+                    if sb_ui
+                        .selectable_label(
+                            false,
+                            RichText::new(if self.editor_read_only { "RO" } else { "EDIT" })
+                                .size(12.0)
+                                .color(if self.editor_read_only {
+                                    pal::STEEL
+                                } else {
+                                    pal::OCHRE
+                                }),
+                        )
+                        .on_hover_text("Toggle read-only")
+                        .clicked()
+                    {
+                        self.editor_read_only = !self.editor_read_only;
+                    }
+                    if sb_ui
+                        .selectable_label(
+                            false,
+                            RichText::new(if self.block_cursor { "BLOCK" } else { "BAR" })
+                                .size(12.0)
+                                .color(pal::TEXT_DIM),
+                        )
+                        .on_hover_text("Toggle cursor shape")
+                        .clicked()
+                    {
+                        self.block_cursor = !self.block_cursor;
+                    }
                     sb_ui.label(RichText::new("UTF-8").size(12.0).color(pal::TEXT_DIM));
                     sb_ui.label(RichText::new("LF").size(12.0).color(pal::TEXT_DIM));
                     sb_ui.label(RichText::new("C Header").size(12.0).color(pal::STEEL));
@@ -2098,6 +2392,59 @@ fn compute_line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
+fn compute_indent_levels(text: &str) -> Vec<u16> {
+    let mut levels = Vec::new();
+    let mut depth: u16 = 0;
+    for line in text.split('\n') {
+        let trimmed = line.trim_start();
+        let leading_close = trimmed.starts_with('}');
+        let line_depth = if leading_close {
+            depth.saturating_sub(1)
+        } else {
+            depth
+        };
+        levels.push(line_depth);
+        if !trimmed.starts_with("//") {
+            let code = trimmed.split("/*").next().unwrap_or(trimmed);
+            for b in code.bytes() {
+                if b == b'{' {
+                    depth = depth.saturating_add(1);
+                } else if b == b'}' {
+                    depth = depth.saturating_sub(1);
+                }
+            }
+        }
+    }
+    levels
+}
+
+fn find_all_char_matches(text: &str, needle_lower: &str) -> Vec<(usize, usize)> {
+    if needle_lower.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let needle_len = needle_lower.chars().count();
+    let mut matches = Vec::new();
+    if text.is_ascii() {
+        let lower = text.to_ascii_lowercase();
+        let mut from = 0usize;
+        while let Some(rel) = lower[from..].find(needle_lower) {
+            let start = from + rel;
+            matches.push((start, start + needle_len));
+            from = start + needle_lower.len().max(1);
+        }
+    } else {
+        let lower = text.to_lowercase();
+        let mut from = 0usize;
+        while let Some(rel) = lower[from..].find(needle_lower) {
+            let b_start = from + rel;
+            let c_start = lower[..b_start].chars().count();
+            matches.push((c_start, c_start + needle_len));
+            from = b_start + needle_lower.len().max(1);
+        }
+    }
+    matches
+}
+
 fn char_idx_to_line_col(line_starts: &[usize], char_idx: usize) -> (usize, usize) {
     let line = match line_starts.binary_search(&char_idx) {
         Ok(i) => i,
@@ -2107,39 +2454,48 @@ fn char_idx_to_line_col(line_starts: &[usize], char_idx: usize) -> (usize, usize
     (line, col)
 }
 
-fn build_c_editor_job(text: &str, font: &FontId, needle_lower: &str) -> (LayoutJob, usize) {
+fn build_c_editor_job(
+    text: &str,
+    font: &FontId,
+    needle_lower: &str,
+    active_match: Option<(usize, usize)>,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
-    let mut total_hits = 0usize;
+    let mut line_char_start = 0usize;
 
     for (line_idx, line) in text.split('\n').enumerate() {
         if line_idx > 0 {
             job.append("\n", 0.0, egui::TextFormat::simple(font.clone(), pal::SYN_TEXT));
+            line_char_start += 1;
         }
-        total_hits += append_highlighted_line(&mut job, line, font, needle_lower);
+        append_highlighted_line(&mut job, line, line_char_start, font, needle_lower, active_match);
+        line_char_start += line.chars().count();
     }
 
-    (job, total_hits)
+    job
 }
 
 fn append_highlighted_line(
     job: &mut LayoutJob,
     line: &str,
+    line_char_start: usize,
     font: &FontId,
     needle_lower: &str,
-) -> usize {
-    let mut hit_ranges: Vec<(usize, usize)> = Vec::new();
+    active_match: Option<(usize, usize)>,
+) {
+    let mut hit_ranges: Vec<(usize, usize, bool)> = Vec::new();
     if !needle_lower.is_empty() && line.is_ascii() {
         let lower = line.to_ascii_lowercase();
         let mut from = 0usize;
         while let Some(rel) = lower[from..].find(needle_lower) {
             let start = from + rel;
             let end = start + needle_lower.len();
-            hit_ranges.push((start, end));
+            let is_active = active_match == Some((line_char_start + start, line_char_start + end));
+            hit_ranges.push((start, end, is_active));
             from = end;
         }
     }
-    let hits = hit_ranges.len();
 
     let push_span = |job: &mut LayoutJob, base_offset: usize, slice: &str, color: Color32| {
         if hit_ranges.is_empty() {
@@ -2148,7 +2504,7 @@ fn append_highlighted_line(
         }
         let span_end = base_offset + slice.len();
         let mut cur = base_offset;
-        for &(hs, he) in &hit_ranges {
+        for &(hs, he, is_active) in &hit_ranges {
             if he <= cur {
                 continue;
             }
@@ -2162,7 +2518,11 @@ fn append_highlighted_line(
             let os = hs.max(cur);
             let oe = he.min(span_end);
             let mut fmt = egui::TextFormat::simple(font.clone(), Color32::WHITE);
-            fmt.background = pal::EDITOR_FIND_BG;
+            fmt.background = if is_active {
+                pal::EDITOR_FIND_ACT
+            } else {
+                pal::EDITOR_FIND_BG
+            };
             job.append(&slice[(os - base_offset)..(oe - base_offset)], 0.0, fmt);
             cur = oe;
         }
@@ -2178,11 +2538,11 @@ fn append_highlighted_line(
     let trimmed = line.trim_start();
     if trimmed.starts_with("//") {
         push_span(job, 0, line, pal::SYN_COMMENT);
-        return hits;
+        return;
     }
     if trimmed.starts_with('#') {
         push_span(job, 0, line, pal::SYN_PREPROC);
-        return hits;
+        return;
     }
 
     let (code, comment_off) = if let Some(idx) = line.find("/*") {
@@ -2246,7 +2606,6 @@ fn append_highlighted_line(
     if let Some(c_off) = comment_off {
         push_span(job, c_off, &line[c_off..], pal::SYN_COMMENT);
     }
-    hits
 }
 
 fn is_kw(word: &str) -> bool {
