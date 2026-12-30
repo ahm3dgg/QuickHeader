@@ -1300,7 +1300,7 @@ impl QuickHeaderApp {
         }
         self.popup_was_open = is_open_now;
 
-        let popup_width = ui.available_width().max(460.0);
+        let popup_width = ui.available_width().clamp(440.0, 500.0);
         let mut close_popup = false;
 
         // `from_toggle_button_response` ensures popup starts CLOSED and toggles on click!
@@ -1679,30 +1679,90 @@ impl QuickHeaderApp {
 
         if !self.selected_types.is_empty() {
             ui.add_space(5.0);
-            let mut remove_name: Option<String> = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-                for name in &self.selected_types {
-                    let resp = egui::Frame::new()
-                        .fill(pal::BG_ROW_SEL)
-                        .stroke(Stroke::new(1.0, pal::SAGE))
-                        .corner_radius(CornerRadius::ZERO)
-                        .inner_margin(Margin::symmetric(6, 3))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(format!("{name} ×"))
-                                    .font(FontId::new(13.0, FontFamily::Monospace))
-                                    .color(pal::TEXT),
-                            )
-                        })
-                        .inner
-                        .interact(Sense::click())
-                        .on_hover_text("Click to remove");
-                    if resp.clicked() {
-                        remove_name = Some(name.clone());
-                    }
+            let max_w = ui.available_width().max(120.0);
+            let chip_font = FontId::new(12.5, FontFamily::Monospace);
+            let chip_h = 22.0;
+            let gap = 5.0;
+
+            // Pre-group chips into explicit rows bounded strictly by `max_w`
+            // so the left panel never expands horizontally regardless of selection count.
+            let mut rows: Vec<Vec<(String, f32)>> = vec![Vec::new()];
+            let mut cur_x = 0.0f32;
+            for name in &self.selected_types {
+                let text = format!("{name} ×");
+                let text_w = ui
+                    .painter()
+                    .layout_no_wrap(text, chip_font.clone(), pal::TEXT)
+                    .size()
+                    .x;
+                let chip_w = (text_w + 14.0).min(max_w);
+                if cur_x > 0.0 && cur_x + gap + chip_w > max_w {
+                    rows.push(Vec::new());
+                    cur_x = 0.0;
                 }
-            });
+                if cur_x > 0.0 {
+                    cur_x += gap;
+                }
+                rows.last_mut().unwrap().push((name.clone(), chip_w));
+                cur_x += chip_w;
+            }
+
+            let mut remove_name: Option<String> = None;
+            ScrollArea::vertical()
+                .id_salt("selected_chips_scroll")
+                .max_height(98.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_max_width(max_w);
+                    ui.spacing_mut().item_spacing.y = gap;
+                    for row in &rows {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (name, chip_w) in row {
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(*chip_w, chip_h),
+                                    Sense::click(),
+                                );
+                                let p = ui.painter();
+                                let bg = if resp.hovered() {
+                                    pal::BRICK_BG
+                                } else {
+                                    pal::BG_ROW_SEL
+                                };
+                                let border = if resp.hovered() {
+                                    pal::BRICK
+                                } else {
+                                    pal::SAGE
+                                };
+                                p.rect_filled(rect, CornerRadius::ZERO, bg);
+                                p.rect_stroke(
+                                    rect,
+                                    CornerRadius::ZERO,
+                                    Stroke::new(1.0, border),
+                                    StrokeKind::Inside,
+                                );
+                                let clip = rect.shrink2(Vec2::new(4.0, 0.0)).intersect(ui.clip_rect());
+                                let mut chip_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(rect.shrink2(Vec2::new(6.0, 0.0)))
+                                        .layout(egui::Layout::left_to_right(Align::Center)),
+                                );
+                                chip_ui.set_clip_rect(clip);
+                                chip_ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("{name} ×"))
+                                            .font(chip_font.clone())
+                                            .color(pal::TEXT),
+                                    )
+                                    .truncate(),
+                                );
+                                if resp.on_hover_text(format!("Remove {name}")).clicked() {
+                                    remove_name = Some(name.clone());
+                                }
+                            }
+                        });
+                    }
+                });
             if let Some(name) = remove_name {
                 self.toggle_type(&name);
             }
@@ -1755,6 +1815,7 @@ impl eframe::App for QuickHeaderApp {
             .resizable(true)
             .default_size(340.0)
             .min_size(290.0)
+            .max_size(460.0)
             .frame(
                 egui::Frame::new()
                     .fill(pal::BG_PANEL)
@@ -2063,11 +2124,15 @@ impl eframe::App for QuickHeaderApp {
                 });
 
                 if !self.loaded_pdb_label.is_empty() {
-                    ui.label(
-                        RichText::new(&self.loaded_pdb_label)
-                            .size(11.5)
-                            .color(pal::TEXT_DIM),
+                    let lbl_resp = ui.add(
+                        egui::Label::new(
+                            RichText::new(&self.loaded_pdb_label)
+                                .size(11.5)
+                                .color(pal::TEXT_DIM),
+                        )
+                        .truncate(),
                     );
+                    lbl_resp.on_hover_text(&self.loaded_pdb_label);
                 }
 
                 if let Some(err) = &self.error {
@@ -2750,7 +2815,14 @@ impl eframe::App for QuickHeaderApp {
                 }
                 if !self.summary.is_empty() {
                     sb_ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(&self.summary).size(12.0).color(pal::TEXT_DIM));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.summary)
+                                    .size(12.0)
+                                    .color(pal::TEXT_DIM),
+                            )
+                            .truncate(),
+                        );
                     });
                 }
             });
