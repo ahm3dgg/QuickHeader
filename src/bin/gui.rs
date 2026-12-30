@@ -724,6 +724,10 @@ struct QuickHeaderApp {
     filtered_indices: Vec<usize>,
     focus_search_next_frame: bool,
     popup_was_open: bool,
+    dropdown_list_focused: bool,
+    dropdown_active_row: usize,
+    dropdown_scroll_to_active: bool,
+    dropdown_scroll_y: f32,
 
     running: bool,
     status: String,
@@ -785,6 +789,10 @@ impl Default for QuickHeaderApp {
             filtered_indices: Vec::new(),
             focus_search_next_frame: false,
             popup_was_open: false,
+            dropdown_list_focused: false,
+            dropdown_active_row: 0,
+            dropdown_scroll_to_active: false,
+            dropdown_scroll_y: 0.0,
 
             running: false,
             status: "Ready".to_string(),
@@ -863,6 +871,8 @@ impl QuickHeaderApp {
         let needle = self.type_search.trim().to_ascii_lowercase();
         self.last_search_query = self.type_search.clone();
         self.filtered_indices.clear();
+        self.dropdown_active_row = 0;
+        self.dropdown_scroll_to_active = true;
 
         if needle.is_empty() {
             self.filtered_indices.extend(0..self.type_catalog.len());
@@ -1278,9 +1288,15 @@ impl QuickHeaderApp {
         let is_open_now = Popup::is_id_open(ctx, popup_id);
         if is_open_now && !self.popup_was_open {
             self.focus_search_next_frame = true;
+            self.dropdown_list_focused = false;
+            self.dropdown_active_row = 0;
+            self.dropdown_scroll_to_active = false;
             if self.filtered_indices.is_empty() && !self.type_catalog.is_empty() {
                 self.rebuild_type_filter();
             }
+        }
+        if !is_open_now && self.popup_was_open {
+            self.dropdown_list_focused = false;
         }
         self.popup_was_open = is_open_now;
 
@@ -1310,10 +1326,63 @@ impl QuickHeaderApp {
                 ui.set_min_width(inner_w);
                 ui.set_max_width(inner_w);
 
+                // Keyboard navigation:
+                // - Tab toggles focus between search box and list
+                // - ArrowUp / ArrowDown move active row when list is focused
+                // - Space toggles the active row when list is focused
+                let list_len = self.filtered_indices.len();
+                let mut key_toggle_active = false;
+                let tab_pressed = ctx.input_mut(|i| {
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                });
+                let shift_tab_pressed = ctx.input_mut(|i| {
+                    i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)
+                });
+
+                if tab_pressed || shift_tab_pressed {
+                    if !self.dropdown_list_focused && list_len > 0 {
+                        self.dropdown_list_focused = true;
+                        self.dropdown_active_row = self.dropdown_active_row.min(list_len - 1);
+                        self.dropdown_scroll_to_active = true;
+                    } else {
+                        self.dropdown_list_focused = false;
+                        self.focus_search_next_frame = true;
+                    }
+                }
+
+                if self.dropdown_list_focused && list_len > 0 {
+                    let down = ctx.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                    });
+                    let up = ctx.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                    });
+                    let space = ctx.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+                    });
+                    if down {
+                        self.dropdown_active_row =
+                            (self.dropdown_active_row + 1).min(list_len - 1);
+                        self.dropdown_scroll_to_active = true;
+                    }
+                    if up {
+                        self.dropdown_active_row = self.dropdown_active_row.saturating_sub(1);
+                        self.dropdown_scroll_to_active = true;
+                    }
+                    if space {
+                        key_toggle_active = true;
+                    }
+                }
+
                 // Search bar
+                let search_border = if !self.dropdown_list_focused {
+                    pal::BEVEL_HI
+                } else {
+                    pal::BORDER
+                };
                 egui::Frame::new()
                     .fill(pal::BG_INPUT)
-                    .stroke(Stroke::new(1.0, pal::BORDER))
+                    .stroke(Stroke::new(1.0, search_border))
                     .corner_radius(CornerRadius::ZERO)
                     .inner_margin(Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -1330,12 +1399,17 @@ impl QuickHeaderApp {
                                     .hint_text(if self.type_catalog.is_empty() {
                                         "load types or type a name..."
                                     } else {
-                                        "search types..."
+                                        "search types... (Tab to pick)"
                                     }),
                             );
                             if self.focus_search_next_frame {
                                 search_resp.request_focus();
                                 self.focus_search_next_frame = false;
+                            } else if self.dropdown_list_focused && search_resp.has_focus() {
+                                search_resp.surrender_focus();
+                            }
+                            if search_resp.clicked() || search_resp.changed() {
+                                self.dropdown_list_focused = false;
                             }
                         });
                     });
@@ -1405,96 +1479,141 @@ impl QuickHeaderApp {
                     ui.add_space(10.0);
                 } else {
                     let row_height = 30.0;
+                    let max_h = 320.0;
                     let total = self.filtered_indices.len();
                     let mut toggle_name: Option<String> = None;
+                    let mut clicked_row: Option<usize> = None;
 
-                    ScrollArea::vertical()
-                        .max_height(320.0)
-                        .auto_shrink([false, false])
-                        .show_rows(ui, row_height, total, |ui, range| {
-                            for row in range {
-                                let idx = self.filtered_indices[row];
-                                let entry = &self.type_catalog[idx];
-                                let checked = self.selected_set.contains(&entry.name);
+                    if key_toggle_active && total > 0 {
+                        let clamped = self.dropdown_active_row.min(total - 1);
+                        let idx = self.filtered_indices[clamped];
+                        toggle_name = Some(self.type_catalog[idx].name.clone());
+                    }
 
-                                let row_width = ui.available_width();
-                                let (row_rect, row_resp) = ui.allocate_exact_size(
-                                    Vec2::new(row_width, row_height),
-                                    Sense::click(),
+                    let mut scroll_area = ScrollArea::vertical()
+                        .id_salt("type_picker_scroll")
+                        .max_height(max_h)
+                        .auto_shrink([false, false]);
+
+                    if self.dropdown_scroll_to_active && total > 0 {
+                        let active = self.dropdown_active_row.min(total - 1);
+                        let row_top = active as f32 * row_height;
+                        let row_bot = row_top + row_height;
+                        let mut target_y = self.dropdown_scroll_y;
+                        if row_top < target_y {
+                            target_y = row_top;
+                        } else if row_bot > target_y + max_h {
+                            target_y = (row_bot - max_h).max(0.0);
+                        }
+                        scroll_area = scroll_area.vertical_scroll_offset(target_y);
+                        self.dropdown_scroll_to_active = false;
+                    }
+
+                    let sa_out = scroll_area.show_rows(ui, row_height, total, |ui, range| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for row in range {
+                            let idx = self.filtered_indices[row];
+                            let entry = &self.type_catalog[idx];
+                            let checked = self.selected_set.contains(&entry.name);
+                            let is_active =
+                                self.dropdown_list_focused && row == self.dropdown_active_row;
+
+                            let row_width = ui.available_width();
+                            let (row_rect, row_resp) = ui.allocate_exact_size(
+                                Vec2::new(row_width, row_height),
+                                Sense::click(),
+                            );
+
+                            let row_bg = if is_active && checked {
+                                Color32::from_rgb(0x36, 0x48, 0x35)
+                            } else if is_active {
+                                pal::BG_SURFACE_HI
+                            } else if checked {
+                                pal::BG_ROW_SEL
+                            } else if row_resp.hovered() {
+                                pal::BG_SURFACE
+                            } else if row % 2 == 1 {
+                                pal::BG_ROW_ALT
+                            } else {
+                                pal::BG_INPUT
+                            };
+                            ui.painter()
+                                .rect_filled(row_rect, CornerRadius::ZERO, row_bg);
+                            if checked {
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(
+                                        row_rect.min,
+                                        Vec2::new(3.0, row_rect.height()),
+                                    ),
+                                    CornerRadius::ZERO,
+                                    pal::SAGE,
                                 );
-
-                                let row_bg = if checked {
-                                    pal::BG_ROW_SEL
-                                } else if row_resp.hovered() {
-                                    pal::BG_SURFACE
-                                } else if row % 2 == 1 {
-                                    pal::BG_ROW_ALT
-                                } else {
-                                    pal::BG_INPUT
-                                };
-                                ui.painter()
-                                    .rect_filled(row_rect, CornerRadius::ZERO, row_bg);
-                                if checked {
-                                    ui.painter().rect_filled(
-                                        Rect::from_min_size(
-                                            row_rect.min,
-                                            Vec2::new(3.0, row_rect.height()),
-                                        ),
-                                        CornerRadius::ZERO,
-                                        pal::SAGE,
-                                    );
-                                }
-
-                                let inner_rect = row_rect.shrink2(Vec2::new(8.0, 0.0));
-                                let clip = inner_rect.intersect(ui.clip_rect());
-                                let mut child_ui = ui.new_child(
-                                    egui::UiBuilder::new()
-                                        .max_rect(inner_rect)
-                                        .layout(egui::Layout::left_to_right(Align::Center)),
-                                );
-                                child_ui.set_clip_rect(clip);
-                                child_ui.spacing_mut().item_spacing.x = 8.0;
-
-                                let cb_resp = draw_pixel_checkbox(&mut child_ui, checked);
-
-                                let (badge_fg, badge_bg, badge_txt) = match entry.kind {
-                                    "struct" => (pal::STEEL, pal::STEEL_BG, "struct"),
-                                    "union" => (pal::OCHRE, pal::OCHRE_BG, "union "),
-                                    _ => (pal::SAGE, pal::SAGE_BADGE_BG, "enum  "),
-                                };
-                                egui::Frame::new()
-                                    .fill(badge_bg)
-                                    .stroke(Stroke::new(1.0, badge_fg))
-                                    .corner_radius(CornerRadius::ZERO)
-                                    .inner_margin(Margin::symmetric(5, 2))
-                                    .show(&mut child_ui, |ui| {
-                                        ui.label(
-                                            RichText::new(badge_txt)
-                                                .font(FontId::new(12.0, FontFamily::Monospace))
-                                                .color(badge_fg),
-                                        );
-                                    });
-
-                                let name_resp = child_ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&entry.name)
-                                            .font(FontId::new(14.5, FontFamily::Monospace))
-                                            .color(pal::TEXT),
-                                    )
-                                    .truncate()
-                                    .sense(Sense::click()),
-                                );
-
-                                if entry.name.len() > 26 {
-                                    name_resp.clone().on_hover_text(&entry.name);
-                                }
-
-                                if row_resp.clicked() || cb_resp.clicked() || name_resp.clicked() {
-                                    toggle_name = Some(entry.name.clone());
-                                }
                             }
-                        });
+                            if is_active {
+                                ui.painter().rect_stroke(
+                                    row_rect,
+                                    CornerRadius::ZERO,
+                                    Stroke::new(1.0, pal::OCHRE),
+                                    StrokeKind::Inside,
+                                );
+                            }
 
+                            let inner_rect = row_rect.shrink2(Vec2::new(8.0, 0.0));
+                            let clip = inner_rect.intersect(ui.clip_rect());
+                            let mut child_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(inner_rect)
+                                    .layout(egui::Layout::left_to_right(Align::Center)),
+                            );
+                            child_ui.set_clip_rect(clip);
+                            child_ui.spacing_mut().item_spacing.x = 8.0;
+
+                            let cb_resp = draw_pixel_checkbox(&mut child_ui, checked);
+
+                            let (badge_fg, badge_bg, badge_txt) = match entry.kind {
+                                "struct" => (pal::STEEL, pal::STEEL_BG, "struct"),
+                                "union" => (pal::OCHRE, pal::OCHRE_BG, "union "),
+                                _ => (pal::SAGE, pal::SAGE_BADGE_BG, "enum  "),
+                            };
+                            egui::Frame::new()
+                                .fill(badge_bg)
+                                .stroke(Stroke::new(1.0, badge_fg))
+                                .corner_radius(CornerRadius::ZERO)
+                                .inner_margin(Margin::symmetric(5, 2))
+                                .show(&mut child_ui, |ui| {
+                                    ui.label(
+                                        RichText::new(badge_txt)
+                                            .font(FontId::new(12.0, FontFamily::Monospace))
+                                            .color(badge_fg),
+                                    );
+                                });
+
+                            let name_resp = child_ui.add(
+                                egui::Label::new(
+                                    RichText::new(&entry.name)
+                                        .font(FontId::new(14.5, FontFamily::Monospace))
+                                        .color(pal::TEXT),
+                                )
+                                .truncate()
+                                .sense(Sense::click()),
+                            );
+
+                            if entry.name.len() > 26 {
+                                name_resp.clone().on_hover_text(&entry.name);
+                            }
+
+                            if row_resp.clicked() || cb_resp.clicked() || name_resp.clicked() {
+                                toggle_name = Some(entry.name.clone());
+                                clicked_row = Some(row);
+                            }
+                        }
+                    });
+                    self.dropdown_scroll_y = sa_out.state.clamped_offset().y;
+
+                    if let Some(row) = clicked_row {
+                        self.dropdown_active_row = row;
+                        self.dropdown_list_focused = true;
+                    }
                     if let Some(name) = toggle_name {
                         self.toggle_type(&name);
                     }
