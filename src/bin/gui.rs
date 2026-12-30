@@ -20,98 +20,110 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-// --- Midnight Cartridge pixel-art palette ---
+// Warm charcoal pixel-art palette (neutral greys + muted ochre/sage/steel)
 mod pal {
     use eframe::egui::Color32;
 
-    pub const BG_DEEP: Color32 = Color32::from_rgb(0x11, 0x0f, 0x1d);
-    pub const BG_PANEL: Color32 = Color32::from_rgb(0x1a, 0x18, 0x2e);
-    pub const BG_SURFACE: Color32 = Color32::from_rgb(0x26, 0x23, 0x45);
-    pub const BG_SURFACE_HI: Color32 = Color32::from_rgb(0x34, 0x30, 0x5c);
-    pub const BG_INPUT: Color32 = Color32::from_rgb(0x0c, 0x0a, 0x16);
-    pub const BG_ROW_ALT: Color32 = Color32::from_rgb(0x16, 0x14, 0x26);
-    pub const BG_ROW_SEL: Color32 = Color32::from_rgb(0x1d, 0x3b, 0x44);
+    pub const BG_PANEL: Color32 = Color32::from_rgb(0x25, 0x25, 0x26);
+    pub const BG_SURFACE: Color32 = Color32::from_rgb(0x32, 0x32, 0x33);
+    pub const BG_SURFACE_HI: Color32 = Color32::from_rgb(0x3e, 0x3e, 0x40);
+    pub const BG_INPUT: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1c);
+    pub const BG_ROW_ALT: Color32 = Color32::from_rgb(0x21, 0x21, 0x22);
+    pub const BG_ROW_SEL: Color32 = Color32::from_rgb(0x2a, 0x37, 0x2a);
 
-    pub const INK: Color32 = Color32::from_rgb(0x06, 0x05, 0x0c);
-    pub const BORDER: Color32 = Color32::from_rgb(0x4a, 0x44, 0x78);
-    pub const BORDER_HI: Color32 = Color32::from_rgb(0x74, 0x6c, 0xb0);
-    pub const BORDER_LO: Color32 = Color32::from_rgb(0x13, 0x11, 0x22);
+    pub const EDITOR_BG: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
+    pub const EDITOR_GUTTER: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
+    pub const EDITOR_GUTTER_BORDER: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
+    pub const EDITOR_LINE_HI: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
+    pub const EDITOR_LINENO: Color32 = Color32::from_rgb(0x6e, 0x76, 0x81);
+    pub const EDITOR_LINENO_ACT: Color32 = Color32::from_rgb(0xc6, 0xc6, 0xc6);
+    pub const EDITOR_FIND_BG: Color32 = Color32::from_rgb(0x61, 0x4a, 0x1f);
 
-    pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xed, 0xd8);
-    pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9b, 0x94, 0xc2);
+    pub const SYN_TEXT: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd4);
+    pub const SYN_KW: Color32 = Color32::from_rgb(0xc5, 0x86, 0xc0);
+    pub const SYN_TYPE: Color32 = Color32::from_rgb(0x56, 0x9c, 0xd6);
+    pub const SYN_TAG: Color32 = Color32::from_rgb(0x4e, 0xc9, 0xb0);
+    pub const SYN_NUM: Color32 = Color32::from_rgb(0xb5, 0xce, 0xa8);
+    pub const SYN_COMMENT: Color32 = Color32::from_rgb(0x6a, 0x99, 0x55);
+    pub const SYN_PREPROC: Color32 = Color32::from_rgb(0xc5, 0x86, 0xc0);
 
-    pub const CYAN: Color32 = Color32::from_rgb(0x5c, 0xf2, 0xd6);
-    pub const TEAL: Color32 = Color32::from_rgb(0x24, 0x8a, 0x79);
-    pub const TEAL_HI: Color32 = Color32::from_rgb(0x2f, 0xa8, 0x93);
-    pub const TEAL_DARK: Color32 = Color32::from_rgb(0x11, 0x4a, 0x42);
+    pub const INK: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a);
+    pub const BORDER: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
+    pub const BEVEL_HI: Color32 = Color32::from_rgb(0x6c, 0x6c, 0x6c);
+    pub const BEVEL_LO: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
 
-    pub const SKY: Color32 = Color32::from_rgb(0x68, 0xd4, 0xff);
-    pub const SKY_BG: Color32 = Color32::from_rgb(0x15, 0x30, 0x46);
-    pub const AMBER: Color32 = Color32::from_rgb(0xff, 0xc2, 0x52);
-    pub const AMBER_BG: Color32 = Color32::from_rgb(0x3a, 0x29, 0x12);
-    pub const MINT: Color32 = Color32::from_rgb(0x7e, 0xf2, 0x91);
-    pub const MINT_BG: Color32 = Color32::from_rgb(0x15, 0x36, 0x20);
-    pub const PINK: Color32 = Color32::from_rgb(0xff, 0x79, 0xb0);
-    pub const COMMENT: Color32 = Color32::from_rgb(0x7c, 0x86, 0xa8);
+    pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe1, 0xd3);
+    pub const TEXT_DIM: Color32 = Color32::from_rgb(0x90, 0x8c, 0x82);
 
-    pub const RED: Color32 = Color32::from_rgb(0xff, 0x5d, 0x73);
-    pub const RED_BG: Color32 = Color32::from_rgb(0x3a, 0x14, 0x20);
+    pub const SAGE: Color32 = Color32::from_rgb(0x7e, 0xad, 0x72);
+    pub const SAGE_BG: Color32 = Color32::from_rgb(0x3c, 0x5c, 0x36);
+    pub const SAGE_HI: Color32 = Color32::from_rgb(0x49, 0x70, 0x42);
+    pub const SAGE_LO: Color32 = Color32::from_rgb(0x21, 0x33, 0x1e);
+    pub const SAGE_BADGE_BG: Color32 = Color32::from_rgb(0x22, 0x30, 0x20);
+
+    pub const OCHRE: Color32 = Color32::from_rgb(0xd9, 0xa0, 0x66);
+    pub const OCHRE_BG: Color32 = Color32::from_rgb(0x33, 0x28, 0x1c);
+
+    pub const STEEL: Color32 = Color32::from_rgb(0x7d, 0xa8, 0xc9);
+    pub const STEEL_BG: Color32 = Color32::from_rgb(0x1e, 0x2a, 0x33);
+
+    pub const BRICK: Color32 = Color32::from_rgb(0xcf, 0x78, 0x78);
+    pub const BRICK_BG: Color32 = Color32::from_rgb(0x33, 0x1d, 0x1d);
 }
 
-// 16x16 pixel-art microchip/header icon
+// 16x16 classic floppy-disk header icon
 const LOGO_SPRITE: [&str; 16] = [
-    "....g..g..g..g..",
-    "...iiiiiiiiiiii.",
-    "..issssssssssssi",
-    "..isccccccccccsi",
-    ".giscc......ccsi",
-    "..iscc.cccc.ccsi",
-    "..iscc.c..c.ccsi",
-    ".giscc.cccc.ccsi",
-    "..iscc.c..c.ccsi",
-    "..iscc.c..c.ccsi",
-    ".giscc......ccsi",
-    "..iscc.aaaa.ccsi",
-    "..isccccccccccsi",
-    "..iddddddddddddi",
-    "...iiiiiiiiiiii.",
-    "....g..g..g..g..",
+    ".iiiiiiiiiiii...",
+    "iwwwwwwwwwwwgi..",
+    "iwiiiiiiiiwwggi.",
+    "iwibbbbbbiwwwggi",
+    "iwibbbwwbiwwwggi",
+    "iwibbbwwbiwwwggi",
+    "iwiiiiiiiiwwwggi",
+    "iwwwwwwwwwwwwggi",
+    "iwwwwwwwwwwwwggi",
+    "iwllllllllllwggi",
+    "iwlccccccccclggi",
+    "iwlclllllllclggi",
+    "iwlclllllllclggi",
+    "iwlccccccccclggi",
+    "iwwwwwwwwwwwwggi",
+    ".iiiiiiiiiiiiii.",
 ];
 
-// 20x20 pixel-art retro floppy/header empty-state sprite
+// 20x20 pixel floppy disk empty-state icon
 const EMPTY_SPRITE: [&str; 20] = [
-    "....a...............",
-    "...aaa..iiiiiiiiii..",
-    "....a..issssssssssi.",
-    "......issssssssssssi",
-    "..c..isssmmmmmmmmssi",
-    ".....issmssssssssmsi",
-    ".....issmssssccssmsi",
-    ".....issmsssccccsmsi",
-    ".....issmssssccssmsi",
-    ".....issmssssssssmsi",
-    ".....isssmmmmmmmmssi",
-    ".....isssssssssssssi",
-    ".....isddssssssddssi",
-    ".....isdwwwwwwwwdssi",
-    ".....isdw..ww..wdssi",
-    ".....isdw......wdssi",
-    ".....isdw..ww..wdssi",
-    ".....isdwwwwwwwwdssi",
-    "......iddddddddddi..",
-    ".......iiiiiiiiii...",
+    ".iiiiiiiiiiiiiii....",
+    "igggggggggggggggi...",
+    "igwiiiiiiiiiiigggi..",
+    "igwibbbbbbbbiggggg..",
+    "igwibbbbbbwwigggggi.",
+    "igwibbbbbbwwigggggi.",
+    "igwibbbbbbwwigggggi.",
+    "igwiiiiiiiiiiiggggi.",
+    "igggggggggggggggggi.",
+    "igggggggggggggggggi.",
+    "igwlllllllllllllwgi.",
+    "igwlaaaaaaaaaaaawgi.",
+    "igwlggggggggggggwgi.",
+    "igwlggllllllllggwgi.",
+    "igwlggggggggggggwgi.",
+    "igwlggllllllggggwgi.",
+    "igwlggggggggggggwgi.",
+    "igwlllllllllllllwgi.",
+    "igggggggggggggggggi.",
+    ".iiiiiiiiiiiiiiiii..",
 ];
 
 fn sprite_color(ch: char) -> Color32 {
     match ch {
         'i' => pal::INK,
-        's' => pal::BG_SURFACE_HI,
-        'd' => pal::BG_SURFACE,
-        'c' => pal::CYAN,
-        'm' => pal::TEAL,
-        'a' => pal::AMBER,
-        'g' => pal::AMBER,
-        'w' => pal::TEXT,
+        'g' => Color32::from_rgb(0x46, 0x46, 0x46),
+        'w' => Color32::from_rgb(0x66, 0x66, 0x66),
+        'b' => Color32::from_rgb(0xb8, 0xb2, 0xa2),
+        'l' => pal::TEXT,
+        'c' => pal::SAGE,
+        'a' => pal::OCHRE,
         _ => Color32::TRANSPARENT,
     }
 }
@@ -154,15 +166,14 @@ fn apply_pixel_theme(ctx: &egui::Context) {
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.button_padding = Vec2::new(10.0, 6.0);
     style.spacing.interact_size.y = 28.0;
-    style.spacing.window_margin = Margin::same(12);
-    style.spacing.menu_margin = Margin::same(10);
-    style.spacing.scroll.bar_width = 10.0;
+    style.spacing.window_margin = Margin::same(10);
+    style.spacing.menu_margin = Margin::same(8);
+    style.spacing.scroll.bar_width = 12.0;
     style.spacing.scroll.bar_inner_margin = 2.0;
 
-    // Larger, super crisp monospace-forward typography
     style.text_styles.insert(
         TextStyle::Heading,
-        FontId::new(22.0, FontFamily::Monospace),
+        FontId::new(20.0, FontFamily::Monospace),
     );
     style
         .text_styles
@@ -188,25 +199,25 @@ fn apply_pixel_theme(ctx: &egui::Context) {
 
     v.window_corner_radius = CornerRadius::ZERO;
     v.menu_corner_radius = CornerRadius::ZERO;
-    v.window_stroke = Stroke::new(2.0, pal::BORDER_HI);
+    v.window_stroke = Stroke::new(2.0, pal::BORDER);
     v.window_shadow = Shadow {
-        offset: [4, 4],
+        offset: [3, 3],
         blur: 0,
         spread: 0,
-        color: Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
     };
     v.popup_shadow = Shadow {
-        offset: [4, 4],
+        offset: [3, 3],
         blur: 0,
         spread: 0,
-        color: Color32::from_rgba_unmultiplied(0, 0, 0, 210),
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 190),
     };
 
-    v.selection.bg_fill = pal::TEAL;
-    v.selection.stroke = Stroke::new(1.0, pal::CYAN);
-    v.hyperlink_color = pal::CYAN;
-    v.warn_fg_color = pal::AMBER;
-    v.error_fg_color = pal::RED;
+    v.selection.bg_fill = pal::SAGE_BG;
+    v.selection.stroke = Stroke::new(1.0, pal::SAGE);
+    v.hyperlink_color = pal::STEEL;
+    v.warn_fg_color = pal::OCHRE;
+    v.error_fg_color = pal::BRICK;
 
     let set_widget = |w: &mut egui::style::WidgetVisuals,
                       bg: Color32,
@@ -229,58 +240,58 @@ fn apply_pixel_theme(ctx: &egui::Context) {
     set_widget(
         &mut v.widgets.inactive,
         pal::BG_SURFACE,
-        Stroke::new(2.0, pal::BORDER),
+        Stroke::new(1.0, pal::BORDER),
         pal::TEXT,
     );
     set_widget(
         &mut v.widgets.hovered,
         pal::BG_SURFACE_HI,
-        Stroke::new(2.0, pal::CYAN),
+        Stroke::new(1.0, pal::BEVEL_HI),
         pal::TEXT,
     );
     set_widget(
         &mut v.widgets.active,
-        pal::TEAL,
-        Stroke::new(2.0, pal::CYAN),
+        pal::SAGE_BG,
+        Stroke::new(1.0, pal::SAGE),
         pal::TEXT,
     );
     set_widget(
         &mut v.widgets.open,
         pal::BG_SURFACE_HI,
-        Stroke::new(2.0, pal::CYAN),
-        pal::CYAN,
+        Stroke::new(1.0, pal::BEVEL_HI),
+        pal::TEXT,
     );
 
     style.visuals = v;
     ctx.set_style_of(egui::Theme::Dark, style);
 }
 
-/// Draws a chunky 16-bit checkerboard divider bar.
-fn draw_pixel_divider(ui: &mut egui::Ui, c1: Color32, c2: Color32) {
+/// Clean 2px etched bevel groove divider (like Aseprite / classic pixel editors).
+fn draw_bevel_divider(ui: &mut egui::Ui) {
     let width = ui.available_width().max(4.0);
-    let cell = 4.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, cell * 2.0), Sense::hover());
-    let painter = ui.painter();
-    let cols = (width / cell).ceil() as usize;
-    for col in 0..cols {
-        let x = rect.left() + col as f32 * cell;
-        let w = cell.min(rect.right() - x);
-        let top_c = if col % 2 == 0 { c1 } else { c2 };
-        let bot_c = if col % 2 == 0 { c2 } else { c1 };
-        painter.rect_filled(Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, cell)), CornerRadius::ZERO, top_c);
-        painter.rect_filled(Rect::from_min_size(Pos2::new(x, rect.top() + cell), Vec2::new(w, cell)), CornerRadius::ZERO, bot_c);
-    }
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(rect.left(), rect.top() + 1.0), Vec2::new(rect.width(), 1.0)),
+        CornerRadius::ZERO,
+        pal::INK,
+    );
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(rect.left(), rect.top() + 2.0), Vec2::new(rect.width(), 1.0)),
+        CornerRadius::ZERO,
+        Color32::from_rgb(0x3a, 0x3a, 0x3a),
+    );
 }
 
-/// Chunky beveled pixel button with hard 2px drop shadow.
+/// Classic 3D beveled pixel button with crisp 1px black outline.
 fn pixel_button(
     ui: &mut egui::Ui,
     label: &str,
     size: Vec2,
     fill: Color32,
     fill_hover: Color32,
-    border_hi: Color32,
-    border_lo: Color32,
+    bevel_hi: Color32,
+    bevel_lo: Color32,
     text_color: Color32,
     enabled: bool,
 ) -> egui::Response {
@@ -294,74 +305,79 @@ fn pixel_button(
 
     let pressed = enabled && resp.is_pointer_button_down_on();
     let hovered = enabled && resp.hovered();
-    let shift = if pressed { Vec2::new(1.0, 1.0) } else { Vec2::ZERO };
 
-    // Hard drop shadow
-    if enabled && !pressed {
-        let shadow_rect = Rect::from_min_size(rect.min + Vec2::new(2.0, 2.0), rect.size() - Vec2::new(2.0, 2.0));
-        painter.rect_filled(shadow_rect, CornerRadius::ZERO, pal::INK);
-    }
-
-    let body = Rect::from_min_size(rect.min + shift, rect.size() - Vec2::new(2.0, 2.0));
     let bg = if !enabled {
         pal::BG_ROW_ALT
+    } else if pressed {
+        bevel_lo
     } else if hovered {
         fill_hover
     } else {
         fill
     };
     let fg = if enabled { text_color } else { pal::TEXT_DIM };
-    let hi = if enabled { border_hi } else { pal::BORDER };
-    let lo = if enabled { border_lo } else { pal::BORDER_LO };
+    let (top_c, bot_c) = if !enabled {
+        (pal::BORDER, pal::INK)
+    } else if pressed {
+        (pal::INK, bevel_hi)
+    } else {
+        (bevel_hi, bevel_lo)
+    };
 
-    painter.rect_filled(body, CornerRadius::ZERO, bg);
-    // Top & left highlight bevel
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+    // 2px top + left bevel
     painter.rect_filled(
-        Rect::from_min_max(body.min, Pos2::new(body.right(), body.top() + 2.0)),
+        Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 2.0)),
         CornerRadius::ZERO,
-        hi,
+        top_c,
     );
     painter.rect_filled(
-        Rect::from_min_max(body.min, Pos2::new(body.left() + 2.0, body.bottom())),
+        Rect::from_min_max(rect.min, Pos2::new(rect.left() + 2.0, rect.bottom())),
         CornerRadius::ZERO,
-        hi,
+        top_c,
     );
-    // Bottom & right shadow bevel
+    // 2px bottom + right bevel
     painter.rect_filled(
-        Rect::from_min_max(Pos2::new(body.left(), body.bottom() - 2.0), body.max),
+        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 2.0), rect.max),
         CornerRadius::ZERO,
-        lo,
+        bot_c,
     );
     painter.rect_filled(
-        Rect::from_min_max(Pos2::new(body.right() - 2.0, body.top()), body.max),
+        Rect::from_min_max(Pos2::new(rect.right() - 2.0, rect.top()), rect.max),
         CornerRadius::ZERO,
-        lo,
+        bot_c,
     );
-    // Outer ink frame
-    painter.rect_stroke(body, CornerRadius::ZERO, Stroke::new(1.0, pal::INK), StrokeKind::Outside);
+    // Outer 1px pixel ink border
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, pal::INK),
+        StrokeKind::Outside,
+    );
 
-    let font = FontId::new(14.0, FontFamily::Monospace);
+    let text_shift = if pressed { Vec2::splat(1.0) } else { Vec2::ZERO };
     painter.text(
-        body.center() + Vec2::new(1.0, 1.0),
+        rect.center() + text_shift,
         egui::Align2::CENTER_CENTER,
         label,
-        font.clone(),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+        FontId::new(13.5, FontFamily::Monospace),
+        fg,
     );
-    painter.text(body.center(), egui::Align2::CENTER_CENTER, label, font, fg);
     resp
 }
 
-/// Chunky 16x16 pixel checkbox with crisp pixel checkmark.
+/// Chunky 16x16 pixel checkbox with staircase checkmark.
 fn draw_pixel_checkbox(ui: &mut egui::Ui, checked: bool) -> egui::Response {
-    let side = 18.0;
+    let side = 16.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     let p = ui.painter();
     let hovered = resp.hovered();
 
-    let bg = if checked { pal::TEAL } else { pal::BG_INPUT };
-    let border = if checked || hovered {
-        pal::CYAN
+    let bg = if checked { pal::SAGE_BG } else { pal::BG_INPUT };
+    let border = if checked {
+        pal::SAGE
+    } else if hovered {
+        pal::BEVEL_HI
     } else {
         pal::BORDER
     };
@@ -370,26 +386,24 @@ fn draw_pixel_checkbox(ui: &mut egui::Ui, checked: bool) -> egui::Response {
     p.rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(2.0, border),
+        Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
 
     if checked {
-        // Crisp 5-pixel staircase checkmark
-        let c = pal::CYAN;
-        let ox = rect.left() + 3.0;
+        let c = pal::TEXT;
+        let ox = rect.left() + 2.0;
         let oy = rect.top() + 3.0;
         let px = 2.0;
         for (gx, gy) in [
-            (0.0, 3.0),
-            (1.0, 4.0),
-            (2.0, 3.0),
-            (3.0, 2.0),
-            (4.0, 1.0),
-            (5.0, 0.0),
+            (0.0, 2.0),
+            (1.0, 3.0),
+            (2.0, 2.0),
+            (3.0, 1.0),
+            (4.0, 0.0),
         ] {
             p.rect_filled(
-                Rect::from_min_size(Pos2::new(ox + gx * px, oy + gy * px), Vec2::splat(px + 0.2)),
+                Rect::from_min_size(Pos2::new(ox + gx * px, oy + gy * px), Vec2::splat(px)),
                 CornerRadius::ZERO,
                 c,
             );
@@ -398,11 +412,10 @@ fn draw_pixel_checkbox(ui: &mut egui::Ui, checked: bool) -> egui::Response {
     resp
 }
 
-/// Draws a tiny crisp pixel magnifying glass icon.
 fn draw_pixel_magnifier(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
     let p = ui.painter();
-    let c = pal::CYAN;
+    let c = pal::TEXT_DIM;
     let ox = rect.left() + 1.0;
     let oy = rect.top() + 1.0;
     let s = 2.0;
@@ -439,10 +452,10 @@ enum ArchChoice {
 impl ArchChoice {
     fn label(self) -> &'static str {
         match self {
-            ArchChoice::Auto => "AUTO (PE)",
-            ArchChoice::X64 => "X64",
-            ArchChoice::X86 => "X86",
-            ArchChoice::Arm64 => "ARM64",
+            ArchChoice::Auto => "Auto (from PE)",
+            ArchChoice::X64 => "x64",
+            ArchChoice::X86 => "x86",
+            ArchChoice::Arm64 => "arm64",
         }
     }
 
@@ -515,7 +528,15 @@ struct QuickHdrApp {
     mem_pdb: Option<CachedPdb>,
 
     output: String,
-    output_lines: Vec<String>,
+    output_dirty: bool,
+    output_rev: u64,
+    output_line_starts: Vec<usize>,
+    cached_galley: Option<(u64, String, Arc<egui::Galley>)>,
+    editor_cursor_line: usize,
+    editor_cursor_col: usize,
+    editor_match_count: usize,
+    editor_tab_name: String,
+    focus_find_next_frame: bool,
     summary: String,
     search: String,
     copied_until: Option<Instant>,
@@ -553,13 +574,21 @@ impl Default for QuickHdrApp {
             popup_was_open: false,
 
             running: false,
-            status: "READY".to_string(),
+            status: "Ready".to_string(),
             error: None,
             rx: None,
             mem_pdb: None,
 
             output: String::new(),
-            output_lines: Vec::new(),
+            output_dirty: false,
+            output_rev: 0,
+            output_line_starts: vec![0],
+            cached_galley: None,
+            editor_cursor_line: 1,
+            editor_cursor_col: 1,
+            editor_match_count: 0,
+            editor_tab_name: String::new(),
+            focus_find_next_frame: false,
             summary: String::new(),
             search: String::new(),
             copied_until: None,
@@ -708,7 +737,7 @@ impl QuickHdrApp {
         if let Some(rx) = &self.rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    WorkerMsg::Status(s) => self.status = s.to_ascii_uppercase(),
+                    WorkerMsg::Status(s) => self.status = s,
                     WorkerMsg::TypesLoaded {
                         pdb_cache,
                         types,
@@ -718,7 +747,7 @@ impl QuickHdrApp {
                         let label = pdb_cache.label.clone();
                         pending_catalog = Some((types, label));
                         self.mem_pdb = Some(pdb_cache);
-                        self.status = format!("LOADED {count} TYPES ({elapsed_ms:.1} MS)");
+                        self.status = format!("Loaded {count} types ({elapsed_ms:.1} ms)");
                         self.error = None;
                         self.running = false;
                         finished = true;
@@ -734,15 +763,25 @@ impl QuickHdrApp {
                     } => {
                         let kb = header.len() as f64 / 1024.0;
                         let count = resolved_names.len();
-                        let type_word = if count == 1 { "TYPE" } else { "TYPES" };
+                        let type_word = if count == 1 { "type" } else { "types" };
                         self.summary = format!(
-                            "{count} {type_word}  |  {kb:.1} KB  |  {elapsed_ms:.1} MS  |  {}",
-                            arch.label().to_ascii_uppercase()
+                            "{count} {type_word}  |  {kb:.1} KB  |  {elapsed_ms:.1} ms  |  {}",
+                            arch.label()
                         );
-                        self.status = format!("DONE IN {elapsed_ms:.1} MS");
+                        self.status = format!("Done in {elapsed_ms:.1} ms");
                         self.error = None;
-                        self.output_lines = header.lines().map(str::to_string).collect();
+                        self.editor_tab_name = if count == 1 {
+                            format!("{}.h", resolved_names[0])
+                        } else {
+                            "types.h".to_string()
+                        };
                         self.output = header;
+                        self.output_dirty = false;
+                        self.output_rev = self.output_rev.wrapping_add(1);
+                        self.output_line_starts = compute_line_starts(&self.output);
+                        self.cached_galley = None;
+                        self.editor_cursor_line = 1;
+                        self.editor_cursor_col = 1;
                         if let Some(list) = types {
                             pending_catalog = Some((list, pdb_label));
                         }
@@ -754,7 +793,7 @@ impl QuickHdrApp {
                     }
                     WorkerMsg::Error(e) => {
                         self.error = Some(e);
-                        self.status = "ERROR".to_string();
+                        self.status = "Failed".to_string();
                         self.running = false;
                         finished = true;
                     }
@@ -786,7 +825,7 @@ impl QuickHdrApp {
 
         self.running = true;
         self.error = None;
-        self.status = "LOADING TYPES...".to_string();
+        self.status = "Loading types...".to_string();
         self.rx = Some(rx);
 
         thread::spawn(move || {
@@ -853,7 +892,7 @@ impl QuickHdrApp {
 
         self.running = true;
         self.error = None;
-        self.status = "STARTING...".to_string();
+        self.status = "Starting...".to_string();
         self.rx = Some(rx);
 
         thread::spawn(move || {
@@ -940,7 +979,11 @@ impl QuickHdrApp {
         {
             match fs::write(&path, &self.output) {
                 Ok(()) => {
-                    self.status = format!("SAVED -> {}", path.display());
+                    self.output_dirty = false;
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        self.editor_tab_name = name.to_string();
+                    }
+                    self.status = format!("Saved -> {}", path.display());
                     self.error = None;
                 }
                 Err(err) => {
@@ -952,34 +995,29 @@ impl QuickHdrApp {
 
     fn show_type_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("TYPES")
-                    .strong()
-                    .color(pal::AMBER)
-                    .size(13.5),
-            );
+            ui.label(RichText::new("Types").strong().color(pal::OCHRE).size(14.0));
             if !self.type_catalog.is_empty() {
                 ui.label(
-                    RichText::new(format!("[{}]", self.type_catalog.len()))
+                    RichText::new(format!("({})", self.type_catalog.len()))
                         .size(12.5)
                         .color(pal::TEXT_DIM),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 let lbl = if self.type_catalog.is_empty() {
-                    "LOAD"
+                    "Load"
                 } else {
-                    "RELOAD"
+                    "Reload"
                 };
                 if pixel_button(
                     ui,
                     lbl,
-                    Vec2::new(72.0, 24.0),
+                    Vec2::new(66.0, 24.0),
                     pal::BG_SURFACE,
                     pal::BG_SURFACE_HI,
-                    pal::BORDER_HI,
-                    pal::BORDER_LO,
-                    pal::CYAN,
+                    pal::BEVEL_HI,
+                    pal::BEVEL_LO,
+                    pal::TEXT,
                     !self.running,
                 )
                 .clicked()
@@ -990,9 +1028,9 @@ impl QuickHdrApp {
         });
 
         let btn_text = match self.selected_types.len() {
-            0 => "SELECT TYPES...  [v]".to_string(),
-            1 => format!("{}  [v]", self.selected_types[0]),
-            n => format!("{} +{}  [v]", self.selected_types[0], n - 1),
+            0 => "Select types...  v".to_string(),
+            1 => format!("{}  v", self.selected_types[0]),
+            n => format!("{} (+{})  v", self.selected_types[0], n - 1),
         };
         let btn_resp = pixel_button(
             ui,
@@ -1000,16 +1038,13 @@ impl QuickHdrApp {
             Vec2::new(ui.available_width(), 34.0),
             pal::BG_INPUT,
             pal::BG_SURFACE,
-            pal::BORDER,
-            pal::BORDER_HI,
+            pal::BEVEL_LO,
+            pal::BEVEL_HI,
             pal::TEXT,
             true,
         );
 
         let popup_id = btn_resp.id.with("type_picker_popup");
-        if btn_resp.clicked() {
-            Popup::toggle_id(ctx, popup_id);
-        }
         let is_open_now = Popup::is_id_open(ctx, popup_id);
         if is_open_now && !self.popup_was_open {
             self.focus_search_next_frame = true;
@@ -1019,33 +1054,36 @@ impl QuickHdrApp {
         }
         self.popup_was_open = is_open_now;
 
-        let popup_width = ui.available_width().max(420.0);
+        let popup_width = ui.available_width().max(460.0);
         let mut close_popup = false;
 
-        Popup::from_response(&btn_resp)
+        // `from_toggle_button_response` ensures popup starts CLOSED and toggles on click!
+        Popup::from_toggle_button_response(&btn_resp)
             .id(popup_id)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(popup_width)
             .frame(
                 egui::Frame::new()
                     .fill(pal::BG_PANEL)
-                    .stroke(Stroke::new(2.0, pal::CYAN))
+                    .stroke(Stroke::new(2.0, pal::BORDER))
                     .corner_radius(CornerRadius::ZERO)
                     .inner_margin(Margin::same(10))
                     .shadow(Shadow {
                         offset: [4, 4],
                         blur: 0,
                         spread: 0,
-                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 220),
+                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 200),
                     }),
             )
             .show(|ui| {
-                ui.set_min_width(popup_width - 20.0);
+                let inner_w = popup_width - 20.0;
+                ui.set_min_width(inner_w);
+                ui.set_max_width(inner_w);
 
-                // Search bar with pixel magnifying glass
+                // Search bar
                 egui::Frame::new()
                     .fill(pal::BG_INPUT)
-                    .stroke(Stroke::new(2.0, pal::BORDER_HI))
+                    .stroke(Stroke::new(1.0, pal::BORDER))
                     .corner_radius(CornerRadius::ZERO)
                     .inner_margin(Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -1090,12 +1128,12 @@ impl QuickHdrApp {
                     ui.add_space(4.0);
                     if pixel_button(
                         ui,
-                        &format!("+ ADD \"{query_trimmed}\""),
+                        &format!("+ Add \"{query_trimmed}\""),
                         Vec2::new(ui.available_width(), 28.0),
-                        pal::TEAL_DARK,
-                        pal::TEAL,
-                        pal::CYAN,
-                        pal::INK,
+                        pal::SAGE_BG,
+                        pal::SAGE_HI,
+                        pal::SAGE,
+                        pal::SAGE_LO,
                         pal::TEXT,
                         true,
                     )
@@ -1105,27 +1143,27 @@ impl QuickHdrApp {
                     }
                 }
 
-                ui.add_space(6.0);
-                draw_pixel_divider(ui, pal::BORDER, pal::BG_INPUT);
+                ui.add_space(4.0);
+                draw_bevel_divider(ui);
                 ui.add_space(4.0);
 
                 if self.type_catalog.is_empty() {
                     ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("NO TYPE LIST LOADED")
+                            RichText::new("No type list loaded yet.")
                                 .size(14.0)
                                 .color(pal::TEXT_DIM),
                         );
                         ui.add_space(8.0);
                         if pixel_button(
                             ui,
-                            "LOAD TYPES",
-                            Vec2::new(150.0, 32.0),
-                            pal::TEAL,
-                            pal::TEAL_HI,
-                            pal::CYAN,
-                            pal::TEAL_DARK,
+                            "Load types",
+                            Vec2::new(136.0, 30.0),
+                            pal::SAGE_BG,
+                            pal::SAGE_HI,
+                            pal::SAGE,
+                            pal::SAGE_LO,
                             pal::TEXT,
                             !self.running,
                         )
@@ -1158,7 +1196,7 @@ impl QuickHdrApp {
                                 let row_bg = if checked {
                                     pal::BG_ROW_SEL
                                 } else if row_resp.hovered() {
-                                    pal::BG_SURFACE_HI
+                                    pal::BG_SURFACE
                                 } else if row % 2 == 1 {
                                     pal::BG_ROW_ALT
                                 } else {
@@ -1173,30 +1211,26 @@ impl QuickHdrApp {
                                             Vec2::new(3.0, row_rect.height()),
                                         ),
                                         CornerRadius::ZERO,
-                                        pal::CYAN,
-                                    );
-                                } else if row_resp.hovered() {
-                                    ui.painter().rect_stroke(
-                                        row_rect,
-                                        CornerRadius::ZERO,
-                                        Stroke::new(1.0, pal::BORDER_HI),
-                                        StrokeKind::Inside,
+                                        pal::SAGE,
                                     );
                                 }
 
+                                let inner_rect = row_rect.shrink2(Vec2::new(8.0, 0.0));
+                                let clip = inner_rect.intersect(ui.clip_rect());
                                 let mut child_ui = ui.new_child(
                                     egui::UiBuilder::new()
-                                        .max_rect(row_rect.shrink2(Vec2::new(8.0, 0.0)))
+                                        .max_rect(inner_rect)
                                         .layout(egui::Layout::left_to_right(Align::Center)),
                                 );
+                                child_ui.set_clip_rect(clip);
                                 child_ui.spacing_mut().item_spacing.x = 8.0;
 
                                 let cb_resp = draw_pixel_checkbox(&mut child_ui, checked);
 
                                 let (badge_fg, badge_bg, badge_txt) = match entry.kind {
-                                    "struct" => (pal::SKY, pal::SKY_BG, "STRUCT"),
-                                    "union" => (pal::AMBER, pal::AMBER_BG, "UNION "),
-                                    _ => (pal::MINT, pal::MINT_BG, "ENUM  "),
+                                    "struct" => (pal::STEEL, pal::STEEL_BG, "struct"),
+                                    "union" => (pal::OCHRE, pal::OCHRE_BG, "union "),
+                                    _ => (pal::SAGE, pal::SAGE_BADGE_BG, "enum  "),
                                 };
                                 egui::Frame::new()
                                     .fill(badge_bg)
@@ -1206,18 +1240,26 @@ impl QuickHdrApp {
                                     .show(&mut child_ui, |ui| {
                                         ui.label(
                                             RichText::new(badge_txt)
-                                                .font(FontId::new(11.5, FontFamily::Monospace))
+                                                .font(FontId::new(12.0, FontFamily::Monospace))
                                                 .color(badge_fg),
                                         );
                                     });
 
-                                child_ui.label(
-                                    RichText::new(&entry.name)
-                                        .font(FontId::new(15.0, FontFamily::Monospace))
-                                        .color(if checked { pal::CYAN } else { pal::TEXT }),
+                                let name_resp = child_ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&entry.name)
+                                            .font(FontId::new(14.5, FontFamily::Monospace))
+                                            .color(pal::TEXT),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
                                 );
 
-                                if row_resp.clicked() || cb_resp.clicked() {
+                                if entry.name.len() > 26 {
+                                    name_resp.clone().on_hover_text(&entry.name);
+                                }
+
+                                if row_resp.clicked() || cb_resp.clicked() || name_resp.clicked() {
                                     toggle_name = Some(entry.name.clone());
                                 }
                             }
@@ -1228,15 +1270,15 @@ impl QuickHdrApp {
                     }
                 }
 
-                ui.add_space(6.0);
-                draw_pixel_divider(ui, pal::BORDER, pal::BG_INPUT);
+                ui.add_space(4.0);
+                draw_bevel_divider(ui);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let count_text = if self.type_catalog.is_empty() {
-                        format!("{} SELECTED", self.selected_types.len())
+                        format!("{} selected", self.selected_types.len())
                     } else {
                         format!(
-                            "{} / {}  •  {} SEL",
+                            "{} / {}  ({} selected)",
                             self.filtered_indices.len(),
                             self.type_catalog.len(),
                             self.selected_types.len()
@@ -1250,12 +1292,12 @@ impl QuickHdrApp {
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         if pixel_button(
                             ui,
-                            "DONE",
-                            Vec2::new(68.0, 28.0),
-                            pal::TEAL,
-                            pal::TEAL_HI,
-                            pal::CYAN,
-                            pal::TEAL_DARK,
+                            "Done",
+                            Vec2::new(66.0, 26.0),
+                            pal::SAGE_BG,
+                            pal::SAGE_HI,
+                            pal::SAGE,
+                            pal::SAGE_LO,
                             pal::TEXT,
                             true,
                         )
@@ -1265,13 +1307,13 @@ impl QuickHdrApp {
                         }
                         if pixel_button(
                             ui,
-                            "CLEAR",
-                            Vec2::new(72.0, 28.0),
+                            "Clear",
+                            Vec2::new(66.0, 26.0),
                             pal::BG_SURFACE,
-                            pal::RED_BG,
-                            pal::BORDER_HI,
-                            pal::BORDER_LO,
-                            pal::RED,
+                            pal::BRICK_BG,
+                            pal::BEVEL_HI,
+                            pal::BEVEL_LO,
+                            pal::BRICK,
                             !self.selected_types.is_empty(),
                         )
                         .clicked()
@@ -1286,7 +1328,6 @@ impl QuickHdrApp {
             Popup::close_id(ctx, popup_id);
         }
 
-        // Selected type chips
         if !self.selected_types.is_empty() {
             ui.add_space(5.0);
             let mut remove_name: Option<String> = None;
@@ -1295,14 +1336,14 @@ impl QuickHdrApp {
                 for name in &self.selected_types {
                     let resp = egui::Frame::new()
                         .fill(pal::BG_ROW_SEL)
-                        .stroke(Stroke::new(1.5, pal::CYAN))
+                        .stroke(Stroke::new(1.0, pal::SAGE))
                         .corner_radius(CornerRadius::ZERO)
                         .inner_margin(Margin::symmetric(6, 3))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("{name} ×"))
                                     .font(FontId::new(13.0, FontFamily::Monospace))
-                                    .color(pal::CYAN),
+                                    .color(pal::TEXT),
                             )
                         })
                         .inner
@@ -1325,8 +1366,8 @@ impl QuickHdrApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (mode, label) in [
-                (SourceMode::Build, "BUILD"),
-                (SourceMode::LocalPe, "PE IMG"),
+                (SourceMode::Build, "Build"),
+                (SourceMode::LocalPe, "PE image"),
                 (SourceMode::LocalPdb, "PDB"),
             ] {
                 let active = self.mode == mode;
@@ -1334,18 +1375,14 @@ impl QuickHdrApp {
                     ui,
                     label,
                     Vec2::new(tab_w, 30.0),
-                    if active { pal::TEAL } else { pal::BG_SURFACE },
+                    if active { pal::SAGE_BG } else { pal::BG_SURFACE },
                     if active {
-                        pal::TEAL_HI
+                        pal::SAGE_HI
                     } else {
                         pal::BG_SURFACE_HI
                     },
-                    if active { pal::CYAN } else { pal::BORDER_HI },
-                    if active {
-                        pal::TEAL_DARK
-                    } else {
-                        pal::BORDER_LO
-                    },
+                    if active { pal::SAGE } else { pal::BEVEL_HI },
+                    if active { pal::SAGE_LO } else { pal::BEVEL_LO },
                     if active { pal::TEXT } else { pal::TEXT_DIM },
                     true,
                 );
@@ -1367,64 +1404,58 @@ impl eframe::App for QuickHdrApp {
 
         egui::Panel::left("controls")
             .resizable(true)
-            .default_size(345.0)
-            .min_size(295.0)
+            .default_size(340.0)
+            .min_size(290.0)
             .frame(
                 egui::Frame::new()
                     .fill(pal::BG_PANEL)
-                    .stroke(Stroke::new(2.0, pal::BORDER))
+                    .stroke(Stroke::new(1.0, pal::INK))
                     .inner_margin(Margin::same(12)),
             )
             .show(ui, |ui| {
-                // Header banner with pixel-art microchip sprite and hard-shadow title
                 ui.horizontal(|ui| {
                     if let Some(tex) = &self.logo_tex {
-                        ui.image((tex.id(), Vec2::splat(48.0)));
+                        ui.image((tex.id(), Vec2::splat(44.0)));
                     }
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         let (title_rect, _) =
                             ui.allocate_exact_size(Vec2::new(165.0, 26.0), Sense::hover());
-                        let font = FontId::new(24.0, FontFamily::Monospace);
+                        let font = FontId::new(22.0, FontFamily::Monospace);
                         ui.painter().text(
                             title_rect.left_center() + Vec2::new(2.0, 2.0),
                             egui::Align2::LEFT_CENTER,
-                            "QUICKHDR",
+                            "quickhdr",
                             font.clone(),
                             pal::INK,
                         );
                         ui.painter().text(
                             title_rect.left_center(),
                             egui::Align2::LEFT_CENTER,
-                            "QUICKHDR",
+                            "quickhdr",
                             font,
-                            pal::CYAN,
+                            pal::TEXT,
                         );
                         ui.label(
-                            RichText::new("PDB -> C HEADER  v0.1")
-                                .size(11.5)
-                                .color(pal::AMBER),
+                            RichText::new("PDB to C header")
+                                .size(12.0)
+                                .color(pal::TEXT_DIM),
                         );
                     });
                 });
 
                 ui.add_space(6.0);
-                draw_pixel_divider(ui, pal::TEAL, pal::BG_SURFACE_HI);
-                ui.add_space(8.0);
+                draw_bevel_divider(ui);
+                ui.add_space(6.0);
 
-                ui.label(
-                    RichText::new("SOURCE")
-                        .strong()
-                        .color(pal::AMBER)
-                        .size(13.5),
-                );
+                ui.label(RichText::new("Source").strong().color(pal::OCHRE).size(14.0));
                 self.draw_source_tabs(ui);
                 ui.add_space(6.0);
 
                 let mut auto_load = false;
                 match self.mode {
                     SourceMode::Build => {
-                        ui.label(RichText::new("WINDOWS BUILD").size(12.5).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("Windows build").size(13.0).color(pal::TEXT_DIM));
                         ui.add(
                             TextEdit::singleline(&mut self.build)
                                 .desired_width(f32::INFINITY)
@@ -1432,7 +1463,7 @@ impl eframe::App for QuickHdrApp {
                                 .hint_text("26100 or 22621.4169"),
                         );
                         ui.add_space(3.0);
-                        ui.label(RichText::new("MODULE").size(12.5).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("Module").size(13.0).color(pal::TEXT_DIM));
                         ui.add(
                             TextEdit::singleline(&mut self.module)
                                 .desired_width(f32::INFINITY)
@@ -1441,36 +1472,36 @@ impl eframe::App for QuickHdrApp {
                         );
                         ui.add_space(3.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("ARCH").size(12.5).color(pal::TEXT_DIM));
+                            ui.label(RichText::new("Arch").size(13.0).color(pal::TEXT_DIM));
                             egui::ComboBox::from_id_salt("arch_build")
                                 .selected_text(match self.arch {
-                                    ArchChoice::Auto => "X64",
+                                    ArchChoice::Auto => "x64",
                                     other => other.label(),
                                 })
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "X64");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "X86");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "ARM64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "x64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "x86");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "arm64");
                                 });
                         });
                     }
                     SourceMode::LocalPe => {
-                        ui.label(RichText::new("PE FILE").size(12.5).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("PE file").size(13.0).color(pal::TEXT_DIM));
                         ui.horizontal(|ui| {
                             ui.add(
                                 TextEdit::singleline(&mut self.pe_path)
-                                    .desired_width(ui.available_width() - 82.0)
+                                    .desired_width(ui.available_width() - 80.0)
                                     .margin(Margin::symmetric(8, 6))
                                     .hint_text("C:\\Windows\\System32\\ntoskrnl.exe"),
                             );
                             if pixel_button(
                                 ui,
-                                "OPEN",
-                                Vec2::new(72.0, 30.0),
+                                "Open",
+                                Vec2::new(70.0, 30.0),
                                 pal::BG_SURFACE,
                                 pal::BG_SURFACE_HI,
-                                pal::BORDER_HI,
-                                pal::BORDER_LO,
+                                pal::BEVEL_HI,
+                                pal::BEVEL_LO,
                                 pal::TEXT,
                                 true,
                             )
@@ -1487,38 +1518,38 @@ impl eframe::App for QuickHdrApp {
                         });
                         ui.add_space(3.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("ARCH").size(12.5).color(pal::TEXT_DIM));
+                            ui.label(RichText::new("Arch").size(13.0).color(pal::TEXT_DIM));
                             egui::ComboBox::from_id_salt("arch_pe")
                                 .selected_text(self.arch.label())
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(
                                         &mut self.arch,
                                         ArchChoice::Auto,
-                                        "AUTO (PE)",
+                                        "Auto (from PE)",
                                     );
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "X64");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "X86");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "ARM64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "x64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "x86");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "arm64");
                                 });
                         });
                     }
                     SourceMode::LocalPdb => {
-                        ui.label(RichText::new("PDB FILE").size(12.5).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("PDB file").size(13.0).color(pal::TEXT_DIM));
                         ui.horizontal(|ui| {
                             ui.add(
                                 TextEdit::singleline(&mut self.pdb_path)
-                                    .desired_width(ui.available_width() - 82.0)
+                                    .desired_width(ui.available_width() - 80.0)
                                     .margin(Margin::symmetric(8, 6))
                                     .hint_text("ntkrnlmp.pdb"),
                             );
                             if pixel_button(
                                 ui,
-                                "OPEN",
-                                Vec2::new(72.0, 30.0),
+                                "Open",
+                                Vec2::new(70.0, 30.0),
                                 pal::BG_SURFACE,
                                 pal::BG_SURFACE_HI,
-                                pal::BORDER_HI,
-                                pal::BORDER_LO,
+                                pal::BEVEL_HI,
+                                pal::BEVEL_LO,
                                 pal::TEXT,
                                 true,
                             )
@@ -1534,16 +1565,16 @@ impl eframe::App for QuickHdrApp {
                         });
                         ui.add_space(3.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("ARCH").size(12.5).color(pal::TEXT_DIM));
+                            ui.label(RichText::new("Arch").size(13.0).color(pal::TEXT_DIM));
                             egui::ComboBox::from_id_salt("arch_pdb")
                                 .selected_text(match self.arch {
-                                    ArchChoice::Auto => "X64",
+                                    ArchChoice::Auto => "x64",
                                     other => other.label(),
                                 })
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "X64");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "X86");
-                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "ARM64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X64, "x64");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::X86, "x86");
+                                    ui.selectable_value(&mut self.arch, ArchChoice::Arm64, "arm64");
                                 });
                         });
                     }
@@ -1552,26 +1583,26 @@ impl eframe::App for QuickHdrApp {
                     self.start_load_types(&ctx);
                 }
 
-                ui.add_space(8.0);
-                draw_pixel_divider(ui, pal::BORDER, pal::BG_PANEL);
+                ui.add_space(6.0);
+                draw_bevel_divider(ui);
                 ui.add_space(6.0);
 
                 self.show_type_picker(ui, &ctx);
 
-                ui.add_space(8.0);
-                draw_pixel_divider(ui, pal::BORDER, pal::BG_PANEL);
+                ui.add_space(6.0);
+                draw_bevel_divider(ui);
                 ui.add_space(4.0);
 
                 for (flag, label) in [
-                    (&mut self.include_offsets, "OFFSET COMMENTS"),
-                    (&mut self.follow_pointers, "FOLLOW POINTERS"),
-                    (&mut self.use_cache, "USE LOCAL CACHE"),
+                    (&mut self.include_offsets, "Offset comments"),
+                    (&mut self.follow_pointers, "Follow pointers"),
+                    (&mut self.use_cache, "Use local cache"),
                 ] {
                     ui.horizontal(|ui| {
                         let cb = draw_pixel_checkbox(ui, *flag);
                         let lbl = ui.selectable_label(
                             false,
-                            RichText::new(label).size(13.0).color(pal::TEXT),
+                            RichText::new(label).size(13.5).color(pal::TEXT),
                         );
                         if cb.clicked() || lbl.clicked() {
                             *flag = !*flag;
@@ -1580,15 +1611,15 @@ impl eframe::App for QuickHdrApp {
                 }
 
                 ui.add_space(4.0);
-                ui.collapsing(RichText::new("ADVANCED").size(12.5).color(pal::TEXT_DIM), |ui| {
-                    ui.label(RichText::new("SYMBOL SERVER").size(11.5).color(pal::TEXT_DIM));
+                ui.collapsing(RichText::new("Advanced").size(13.0).color(pal::TEXT_DIM), |ui| {
+                    ui.label(RichText::new("Symbol server").size(12.0).color(pal::TEXT_DIM));
                     ui.add(
                         TextEdit::singleline(&mut self.symbol_server)
                             .desired_width(f32::INFINITY)
                             .margin(Margin::symmetric(6, 5)),
                     );
                     ui.add_space(3.0);
-                    ui.label(RichText::new("CACHE DIR").size(11.5).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("Cache directory").size(12.0).color(pal::TEXT_DIM));
                     ui.horizontal(|ui| {
                         ui.add(
                             TextEdit::singleline(&mut self.cache_dir)
@@ -1597,12 +1628,12 @@ impl eframe::App for QuickHdrApp {
                         );
                         if pixel_button(
                             ui,
-                            "DIR",
+                            "Dir",
                             Vec2::new(68.0, 28.0),
                             pal::BG_SURFACE,
                             pal::BG_SURFACE_HI,
-                            pal::BORDER_HI,
-                            pal::BORDER_LO,
+                            pal::BEVEL_HI,
+                            pal::BEVEL_LO,
                             pal::TEXT,
                             true,
                         )
@@ -1616,18 +1647,18 @@ impl eframe::App for QuickHdrApp {
 
                 ui.add_space(10.0);
                 let gen_label = if self.running {
-                    "WORKING..."
+                    "Working..."
                 } else {
-                    "GENERATE  [CTRL+ENTER]"
+                    "Generate  (Ctrl+Enter)"
                 };
                 if (pixel_button(
                     ui,
                     gen_label,
-                    Vec2::new(ui.available_width(), 38.0),
-                    pal::TEAL,
-                    pal::TEAL_HI,
-                    pal::CYAN,
-                    pal::TEAL_DARK,
+                    Vec2::new(ui.available_width(), 36.0),
+                    pal::SAGE_BG,
+                    pal::SAGE_HI,
+                    pal::SAGE,
+                    pal::SAGE_LO,
                     pal::TEXT,
                     !self.running,
                 )
@@ -1641,18 +1672,18 @@ impl eframe::App for QuickHdrApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let (led_rect, _) =
-                        ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
                     let led_color = if self.running {
                         let t = ctx.input(|i| i.time);
-                        if (t * 6.0) as i64 % 2 == 0 {
-                            pal::AMBER
+                        if (t * 5.0) as i64 % 2 == 0 {
+                            pal::OCHRE
                         } else {
-                            pal::CYAN
+                            pal::SAGE
                         }
                     } else if self.error.is_some() {
-                        pal::RED
+                        pal::BRICK
                     } else {
-                        pal::MINT
+                        pal::SAGE
                     };
                     ui.painter()
                         .rect_filled(led_rect, CornerRadius::ZERO, led_color);
@@ -1671,7 +1702,7 @@ impl eframe::App for QuickHdrApp {
 
                 if !self.loaded_pdb_label.is_empty() {
                     ui.label(
-                        RichText::new(format!("PDB: {}", self.loaded_pdb_label))
+                        RichText::new(&self.loaded_pdb_label)
                             .size(11.5)
                             .color(pal::TEXT_DIM),
                     );
@@ -1680,204 +1711,488 @@ impl eframe::App for QuickHdrApp {
                 if let Some(err) = &self.error {
                     ui.add_space(6.0);
                     egui::Frame::new()
-                        .fill(pal::RED_BG)
-                        .stroke(Stroke::new(2.0, pal::RED))
+                        .fill(pal::BRICK_BG)
+                        .stroke(Stroke::new(1.0, pal::BRICK))
                         .corner_radius(CornerRadius::ZERO)
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(err).color(pal::RED).size(12.5));
+                            ui.label(RichText::new(err).color(pal::BRICK).size(12.5));
                         });
                 }
             });
 
+        let find_shortcut = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F));
+        if find_shortcut {
+            self.focus_find_next_frame = true;
+        }
+
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(pal::BG_DEEP)
-                    .inner_margin(Margin::same(10)),
-            )
+            .frame(egui::Frame::new().fill(pal::EDITOR_BG))
             .show(ui, |ui| {
-                // Top pixel toolbar
-                egui::Frame::new()
-                    .fill(pal::BG_PANEL)
-                    .stroke(Stroke::new(2.0, pal::BORDER))
-                    .corner_radius(CornerRadius::ZERO)
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let copied = self.copied_until.is_some_and(|t| Instant::now() < t);
-                            if pixel_button(
-                                ui,
-                                if copied { "COPIED!" } else { "COPY" },
-                                Vec2::new(82.0, 28.0),
-                                if copied { pal::TEAL } else { pal::BG_SURFACE },
-                                pal::BG_SURFACE_HI,
-                                if copied { pal::MINT } else { pal::BORDER_HI },
-                                pal::BORDER_LO,
-                                if copied { pal::MINT } else { pal::TEXT },
-                                !self.output.is_empty(),
-                            )
-                            .clicked()
-                            {
-                                ctx.copy_text(self.output.clone());
-                                self.copied_until = Some(Instant::now() + Duration::from_secs(1));
-                            }
-                            if pixel_button(
-                                ui,
-                                "SAVE AS",
-                                Vec2::new(88.0, 28.0),
-                                pal::BG_SURFACE,
-                                pal::BG_SURFACE_HI,
-                                pal::BORDER_HI,
-                                pal::BORDER_LO,
-                                pal::TEXT,
-                                !self.output.is_empty(),
-                            )
-                            .clicked()
-                            {
-                                self.save_output();
-                            }
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                            ui.add_space(6.0);
-                            draw_pixel_magnifier(ui);
-                            ui.add(
-                                TextEdit::singleline(&mut self.search)
-                                    .desired_width(190.0)
-                                    .margin(Margin::symmetric(8, 5))
-                                    .hint_text("filter output..."),
-                            );
+                // VSCode-style top tab bar (34px)
+                let tab_h = 34.0;
+                let (tab_bar_rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), tab_h),
+                    Sense::hover(),
+                );
+                let p = ui.painter();
+                p.rect_filled(tab_bar_rect, CornerRadius::ZERO, pal::BG_PANEL);
+                p.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(tab_bar_rect.left(), tab_bar_rect.bottom() - 1.0),
+                        Vec2::new(tab_bar_rect.width(), 1.0),
+                    ),
+                    CornerRadius::ZERO,
+                    pal::INK,
+                );
 
-                            if !self.summary.is_empty() {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(Align::Center),
-                                    |ui| {
-                                        egui::Frame::new()
-                                            .fill(pal::BG_INPUT)
-                                            .stroke(Stroke::new(1.5, pal::BORDER))
-                                            .corner_radius(CornerRadius::ZERO)
-                                            .inner_margin(Margin::symmetric(8, 4))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new(&self.summary)
-                                                        .size(12.5)
-                                                        .color(pal::CYAN),
-                                                );
-                                            });
-                                    },
-                                );
-                            }
-                        });
-                    });
+                let mut tab_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(tab_bar_rect)
+                        .layout(egui::Layout::left_to_right(Align::Center)),
+                );
+                tab_ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
 
-                ui.add_space(6.0);
+                // Active file tab
+                if !self.output.is_empty() {
+                    let tab_label = if self.editor_tab_name.is_empty() {
+                        "header.h"
+                    } else {
+                        &self.editor_tab_name
+                    };
+                    let dirty_mark = if self.output_dirty { " ●" } else { "" };
+                    let tab_text = format!("H  {tab_label}{dirty_mark}");
+                    let tab_font = FontId::new(13.0, FontFamily::Monospace);
+                    let galley = tab_ui.painter().layout_no_wrap(tab_text, tab_font.clone(), pal::TEXT);
+                    let tab_w = (galley.size().x + 28.0).max(120.0);
+                    let (t_rect, _) = tab_ui.allocate_exact_size(Vec2::new(tab_w, tab_h), Sense::hover());
+                    let tp = tab_ui.painter();
+                    tp.rect_filled(t_rect, CornerRadius::ZERO, pal::EDITOR_BG);
+                    tp.rect_filled(
+                        Rect::from_min_size(t_rect.min, Vec2::new(t_rect.width(), 2.0)),
+                        CornerRadius::ZERO,
+                        pal::SAGE,
+                    );
+                    tp.rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(t_rect.right() - 1.0, t_rect.top()),
+                            Vec2::new(1.0, t_rect.height()),
+                        ),
+                        CornerRadius::ZERO,
+                        pal::INK,
+                    );
+                    tp.text(
+                        Pos2::new(t_rect.left() + 12.0, t_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "H",
+                        FontId::new(13.0, FontFamily::Monospace),
+                        pal::SYN_TAG,
+                    );
+                    tp.text(
+                        Pos2::new(t_rect.left() + 28.0, t_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{tab_label}{dirty_mark}"),
+                        tab_font,
+                        if self.output_dirty { pal::OCHRE } else { pal::TEXT },
+                    );
+                }
 
-                if self.output_lines.is_empty() {
-                    let avail = ui.available_rect_before_wrap();
-                    // Subtle retro pixel dot grid in empty viewport
-                    let step = 16.0;
-                    let p = ui.painter();
-                    let mut y = avail.top() + 8.0;
-                    while y < avail.bottom() {
-                        let mut x = avail.left() + 8.0;
-                        while x < avail.right() {
-                            p.rect_filled(
-                                Rect::from_min_size(Pos2::new(x, y), Vec2::splat(2.0)),
-                                CornerRadius::ZERO,
-                                Color32::from_rgba_unmultiplied(0x4a, 0x44, 0x78, 55),
-                            );
-                            x += step;
-                        }
-                        y += step;
+                // Right-aligned editor actions + Find box
+                tab_ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    if pixel_button(
+                        ui,
+                        "Save as",
+                        Vec2::new(76.0, 24.0),
+                        pal::BG_SURFACE,
+                        pal::BG_SURFACE_HI,
+                        pal::BEVEL_HI,
+                        pal::BEVEL_LO,
+                        pal::TEXT,
+                        !self.output.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        self.save_output();
+                    }
+                    let copied = self.copied_until.is_some_and(|t| Instant::now() < t);
+                    if pixel_button(
+                        ui,
+                        if copied { "Copied" } else { "Copy" },
+                        Vec2::new(68.0, 24.0),
+                        if copied { pal::SAGE_BG } else { pal::BG_SURFACE },
+                        pal::BG_SURFACE_HI,
+                        if copied { pal::SAGE } else { pal::BEVEL_HI },
+                        pal::BEVEL_LO,
+                        pal::TEXT,
+                        !self.output.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        ctx.copy_text(self.output.clone());
+                        self.copied_until = Some(Instant::now() + Duration::from_secs(1));
                     }
 
-                    ui.centered_and_justified(|ui| {
+                    ui.add_space(6.0);
+                    if !self.search.trim().is_empty() && !self.output.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{} found", self.editor_match_count))
+                                .size(12.0)
+                                .color(if self.editor_match_count > 0 {
+                                    pal::OCHRE
+                                } else {
+                                    pal::BRICK
+                                }),
+                        );
+                    }
+                    let find_resp = ui.add(
+                        TextEdit::singleline(&mut self.search)
+                            .desired_width(175.0)
+                            .margin(Margin::symmetric(7, 3))
+                            .font(FontId::new(13.0, FontFamily::Monospace))
+                            .hint_text("Find (Ctrl+F)"),
+                    );
+                    if self.focus_find_next_frame {
+                        find_resp.request_focus();
+                        self.focus_find_next_frame = false;
+                    }
+                });
+
+                // Main editor viewport fills EXACT space between tab bar and status bar
+                let status_h = 24.0;
+                let editor_h = (ui.available_height() - status_h).max(60.0);
+                let editor_w = ui.available_width();
+                let (body_rect, _) = ui.allocate_exact_size(Vec2::new(editor_w, editor_h), Sense::hover());
+
+                if self.output.is_empty() {
+                    let mut empty_ui = ui.new_child(egui::UiBuilder::new().max_rect(body_rect));
+                    empty_ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
-                            ui.add_space((avail.height() * 0.25).max(20.0));
+                            ui.add_space((editor_h * 0.28).max(16.0));
                             if let Some(tex) = &self.empty_tex {
-                                ui.image((tex.id(), Vec2::splat(112.0)));
+                                ui.image((tex.id(), Vec2::splat(96.0)));
                             }
                             ui.add_space(12.0);
                             ui.label(
-                                RichText::new("INSERT BUILD, PE, OR PDB")
-                                    .font(FontId::new(16.0, FontFamily::Monospace))
-                                    .color(pal::CYAN),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new("PRESS [GENERATE] OR CTRL+ENTER")
-                                    .size(13.5)
+                                RichText::new("Select a source and click Generate.")
+                                    .size(14.5)
                                     .color(pal::TEXT_DIM),
                             );
                         });
                     });
-                    return;
-                }
-
-                let needle = self.search.trim().to_ascii_lowercase();
-                let filtered_indices: Vec<usize> = if needle.is_empty() {
-                    (0..self.output_lines.len()).collect()
                 } else {
-                    self.output_lines
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, ln)| ln.to_ascii_lowercase().contains(&needle))
-                        .map(|(i, _)| i)
-                        .collect()
-                };
+                    let font_id = FontId::new(14.5, FontFamily::Monospace);
+                    let total_lines = self.output_line_starts.len().max(1);
+                    let digits = total_lines.to_string().len().max(3);
+                    let gutter_w = (digits as f32) * 9.0 + 24.0;
 
-                let font_id = FontId::new(14.5, FontFamily::Monospace);
-                let row_height = 20.0;
-                let total_rows = filtered_indices.len();
+                    let mut editor_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(body_rect)
+                            .layout(egui::Layout::top_down(Align::Min)),
+                    );
+                    editor_ui.set_clip_rect(body_rect);
+                    editor_ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                egui::Frame::new()
-                    .fill(pal::BG_INPUT)
-                    .stroke(Stroke::new(2.0, pal::BORDER))
-                    .corner_radius(CornerRadius::ZERO)
-                    .inner_margin(Margin::same(10))
-                    .show(ui, |ui| {
-                        ScrollArea::both()
-                            .auto_shrink([false, false])
-                            .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                                for row_idx in row_range {
-                                    let line_idx = filtered_indices[row_idx];
-                                    let line = &self.output_lines[line_idx];
-                                    let job = highlight_c_line(line, &font_id);
-                                    ui.label(job);
+                    let mut new_cursor_pos: Option<(usize, usize)> = None;
+                    let mut text_changed = false;
+
+                    ScrollArea::vertical()
+                        .id_salt("editor_vscroll")
+                        .auto_shrink([false, false])
+                        .show(&mut editor_ui, |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+                                // Left line-number gutter
+                                let gutter_left = ui.cursor().left();
+                                let gutter_top = ui.cursor().top();
+                                let gutter_min_h = editor_h;
+                                let (gutter_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(gutter_w, gutter_min_h),
+                                    Sense::hover(),
+                                );
+
+                                // Right horizontally-scrollable editable code surface
+                                let code_avail_w = (editor_w - gutter_w - 14.0).max(120.0);
+                                let out_rev = self.output_rev;
+                                let search_needle = self.search.trim().to_ascii_lowercase();
+                                let cached_galley = &mut self.cached_galley;
+                                let mut match_count = self.editor_match_count;
+                                let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
+                                    let text = buf.as_str();
+                                    if let Some((rev, q, g)) = cached_galley.as_ref()
+                                        && *rev == out_rev
+                                        && *q == search_needle
+                                    {
+                                        return Arc::clone(g);
+                                    }
+                                    let (job, hits) = build_c_editor_job(text, &font_id, &search_needle);
+                                    match_count = hits;
+                                    let galley = ui.painter().layout_job(job);
+                                    *cached_galley = Some((out_rev, search_needle.clone(), Arc::clone(&galley)));
+                                    galley
+                                };
+
+                                let h_out = ScrollArea::horizontal()
+                                    .id_salt("editor_hscroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        TextEdit::multiline(&mut self.output)
+                                            .id_salt("code_editor")
+                                            .code_editor()
+                                            .frame(egui::Frame::NONE)
+                                            .background_color(pal::EDITOR_BG)
+                                            .margin(Margin::symmetric(12, 8))
+                                            .desired_width(code_avail_w)
+                                            .desired_rows(1)
+                                            .min_size(Vec2::new(code_avail_w, editor_h))
+                                            .layouter(&mut layouter)
+                                            .show(ui)
+                                    });
+
+                                let edit_out = h_out.inner;
+                                self.editor_match_count = match_count;
+                                if edit_out.response.changed() {
+                                    text_changed = true;
+                                }
+
+                                let active_line_0 = if let Some(cr) = edit_out.cursor_range {
+                                    let (ln, col) = char_idx_to_line_col(&self.output_line_starts, cr.primary.index.into());
+                                    new_cursor_pos = Some((ln + 1, col + 1));
+                                    Some(ln)
+                                } else {
+                                    None
+                                };
+
+                                let full_h = (edit_out.galley.size().y + 24.0).max(gutter_min_h);
+                                let full_gutter_rect = Rect::from_min_size(
+                                    Pos2::new(gutter_left, gutter_top),
+                                    Vec2::new(gutter_w, full_h),
+                                );
+                                if full_h > gutter_rect.height() {
+                                    let _ = ui.allocate_rect(full_gutter_rect, Sense::hover());
+                                }
+
+                                let gp = ui.painter().with_clip_rect(
+                                    full_gutter_rect.intersect(body_rect),
+                                );
+                                gp.rect_filled(full_gutter_rect, CornerRadius::ZERO, pal::EDITOR_GUTTER);
+                                gp.rect_filled(
+                                    Rect::from_min_size(
+                                        Pos2::new(full_gutter_rect.right() - 1.0, full_gutter_rect.top()),
+                                        Vec2::new(1.0, full_gutter_rect.height()),
+                                    ),
+                                    CornerRadius::ZERO,
+                                    pal::EDITOR_GUTTER_BORDER,
+                                );
+
+                                let clip_top = body_rect.top();
+                                let clip_bot = body_rect.bottom();
+                                let origin_y = edit_out.galley_pos.y;
+                                let mut logical_line = 0usize;
+                                let mut first_row_of_line = true;
+
+                                for placed in &edit_out.galley.rows {
+                                    let row_y = origin_y + placed.pos.y;
+                                    let row_h = placed.rect().height().max(16.0);
+                                    if first_row_of_line && row_y + row_h >= clip_top && row_y <= clip_bot {
+                                        let is_act = active_line_0 == Some(logical_line);
+                                        if is_act {
+                                            gp.rect_filled(
+                                                Rect::from_min_size(
+                                                    Pos2::new(full_gutter_rect.left(), row_y),
+                                                    Vec2::new(full_gutter_rect.width() - 1.0, row_h),
+                                                ),
+                                                CornerRadius::ZERO,
+                                                pal::EDITOR_LINE_HI,
+                                            );
+                                        }
+                                        gp.text(
+                                            Pos2::new(full_gutter_rect.right() - 10.0, row_y + row_h * 0.5),
+                                            egui::Align2::RIGHT_CENTER,
+                                            (logical_line + 1).to_string(),
+                                            FontId::new(13.0, FontFamily::Monospace),
+                                            if is_act {
+                                                pal::EDITOR_LINENO_ACT
+                                            } else {
+                                                pal::EDITOR_LINENO
+                                            },
+                                        );
+                                    }
+                                    first_row_of_line = placed.ends_with_newline;
+                                    if placed.ends_with_newline {
+                                        logical_line += 1;
+                                    }
                                 }
                             });
+                        });
+
+                    if text_changed {
+                        self.output_dirty = true;
+                        self.output_rev = self.output_rev.wrapping_add(1);
+                        self.output_line_starts = compute_line_starts(&self.output);
+                        self.cached_galley = None;
+                    }
+                    if let Some((ln, col)) = new_cursor_pos {
+                        self.editor_cursor_line = ln;
+                        self.editor_cursor_col = col;
+                    }
+                }
+
+                // VSCode-style bottom status bar (24px)
+                let (sb_rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), status_h),
+                    Sense::hover(),
+                );
+                let sp = ui.painter();
+                sp.rect_filled(sb_rect, CornerRadius::ZERO, pal::BG_PANEL);
+                sp.rect_filled(
+                    Rect::from_min_size(sb_rect.min, Vec2::new(sb_rect.width(), 1.0)),
+                    CornerRadius::ZERO,
+                    pal::EDITOR_GUTTER_BORDER,
+                );
+
+                let mut sb_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(sb_rect.shrink2(Vec2::new(10.0, 0.0)))
+                        .layout(egui::Layout::left_to_right(Align::Center)),
+                );
+                sb_ui.spacing_mut().item_spacing.x = 14.0;
+                if !self.output.is_empty() {
+                    sb_ui.label(
+                        RichText::new(format!(
+                            "Ln {}, Col {}",
+                            self.editor_cursor_line, self.editor_cursor_col
+                        ))
+                        .size(12.0)
+                        .color(pal::TEXT_DIM),
+                    );
+                    sb_ui.label(RichText::new("UTF-8").size(12.0).color(pal::TEXT_DIM));
+                    sb_ui.label(RichText::new("LF").size(12.0).color(pal::TEXT_DIM));
+                    sb_ui.label(RichText::new("C Header").size(12.0).color(pal::STEEL));
+                    if self.output_dirty {
+                        sb_ui.label(RichText::new("Modified").size(12.0).color(pal::OCHRE));
+                    }
+                } else {
+                    sb_ui.label(RichText::new("Ready").size(12.0).color(pal::TEXT_DIM));
+                }
+                if !self.summary.is_empty() {
+                    sb_ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(&self.summary).size(12.0).color(pal::TEXT_DIM));
                     });
+                }
             });
     }
 }
 
-fn highlight_c_line(line: &str, font: &FontId) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let trimmed = line.trim_start();
+fn compute_line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (i, ch) in text.chars().enumerate() {
+        if ch == '\n' {
+            starts.push(i + 1);
+        }
+    }
+    starts
+}
 
+fn char_idx_to_line_col(line_starts: &[usize], char_idx: usize) -> (usize, usize) {
+    let line = match line_starts.binary_search(&char_idx) {
+        Ok(i) => i,
+        Err(i) => i.saturating_sub(1),
+    };
+    let col = char_idx.saturating_sub(line_starts.get(line).copied().unwrap_or(0));
+    (line, col)
+}
+
+fn build_c_editor_job(text: &str, font: &FontId, needle_lower: &str) -> (LayoutJob, usize) {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut total_hits = 0usize;
+
+    for (line_idx, line) in text.split('\n').enumerate() {
+        if line_idx > 0 {
+            job.append("\n", 0.0, egui::TextFormat::simple(font.clone(), pal::SYN_TEXT));
+        }
+        total_hits += append_highlighted_line(&mut job, line, font, needle_lower);
+    }
+
+    (job, total_hits)
+}
+
+fn append_highlighted_line(
+    job: &mut LayoutJob,
+    line: &str,
+    font: &FontId,
+    needle_lower: &str,
+) -> usize {
+    let mut hit_ranges: Vec<(usize, usize)> = Vec::new();
+    if !needle_lower.is_empty() && line.is_ascii() {
+        let lower = line.to_ascii_lowercase();
+        let mut from = 0usize;
+        while let Some(rel) = lower[from..].find(needle_lower) {
+            let start = from + rel;
+            let end = start + needle_lower.len();
+            hit_ranges.push((start, end));
+            from = end;
+        }
+    }
+    let hits = hit_ranges.len();
+
+    let push_span = |job: &mut LayoutJob, base_offset: usize, slice: &str, color: Color32| {
+        if hit_ranges.is_empty() {
+            job.append(slice, 0.0, egui::TextFormat::simple(font.clone(), color));
+            return;
+        }
+        let span_end = base_offset + slice.len();
+        let mut cur = base_offset;
+        for &(hs, he) in &hit_ranges {
+            if he <= cur {
+                continue;
+            }
+            if hs >= span_end {
+                break;
+            }
+            if hs > cur {
+                let s = &slice[(cur - base_offset)..(hs - base_offset)];
+                job.append(s, 0.0, egui::TextFormat::simple(font.clone(), color));
+            }
+            let os = hs.max(cur);
+            let oe = he.min(span_end);
+            let mut fmt = egui::TextFormat::simple(font.clone(), Color32::WHITE);
+            fmt.background = pal::EDITOR_FIND_BG;
+            job.append(&slice[(os - base_offset)..(oe - base_offset)], 0.0, fmt);
+            cur = oe;
+        }
+        if cur < span_end {
+            job.append(
+                &slice[(cur - base_offset)..],
+                0.0,
+                egui::TextFormat::simple(font.clone(), color),
+            );
+        }
+    };
+
+    let trimmed = line.trim_start();
     if trimmed.starts_with("//") {
-        job.append(
-            line,
-            0.0,
-            egui::TextFormat::simple(font.clone(), pal::COMMENT),
-        );
-        return job;
+        push_span(job, 0, line, pal::SYN_COMMENT);
+        return hits;
     }
     if trimmed.starts_with('#') {
-        job.append(
-            line,
-            0.0,
-            egui::TextFormat::simple(font.clone(), pal::AMBER),
-        );
-        return job;
+        push_span(job, 0, line, pal::SYN_PREPROC);
+        return hits;
     }
 
-    let (code, comment) = if let Some(idx) = line.find("/*") {
-        (&line[..idx], Some(&line[idx..]))
+    let (code, comment_off) = if let Some(idx) = line.find("/*") {
+        (&line[..idx], Some(idx))
     } else {
         (line, None)
     };
 
     let mut pos = 0;
+    let mut prev_was_tag_kw = false;
     let bytes = code.as_bytes();
     while pos < bytes.len() {
         let b = bytes[pos];
@@ -1891,14 +2206,20 @@ fn highlight_c_line(line: &str, font: &FontId) -> LayoutJob {
             }
             let word = &code[start..pos];
             let color = if is_kw(word) {
-                pal::PINK
+                prev_was_tag_kw = matches!(word, "struct" | "union" | "enum");
+                pal::SYN_KW
             } else if is_primitive(word) {
-                pal::SKY
+                prev_was_tag_kw = false;
+                pal::SYN_TYPE
+            } else if prev_was_tag_kw {
+                prev_was_tag_kw = false;
+                pal::SYN_TAG
             } else {
-                pal::TEXT
+                pal::SYN_TEXT
             };
-            job.append(word, 0.0, egui::TextFormat::simple(font.clone(), color));
+            push_span(job, start, word, color);
         } else if b.is_ascii_digit() {
+            prev_was_tag_kw = false;
             let start = pos;
             pos += 1;
             while pos < bytes.len()
@@ -1906,12 +2227,11 @@ fn highlight_c_line(line: &str, font: &FontId) -> LayoutJob {
             {
                 pos += 1;
             }
-            job.append(
-                &code[start..pos],
-                0.0,
-                egui::TextFormat::simple(font.clone(), pal::MINT),
-            );
+            push_span(job, start, &code[start..pos], pal::SYN_NUM);
         } else {
+            if !b.is_ascii_whitespace() {
+                prev_was_tag_kw = false;
+            }
             let start = pos;
             pos += 1;
             while pos < bytes.len()
@@ -1919,18 +2239,14 @@ fn highlight_c_line(line: &str, font: &FontId) -> LayoutJob {
             {
                 pos += 1;
             }
-            job.append(
-                &code[start..pos],
-                0.0,
-                egui::TextFormat::simple(font.clone(), pal::TEXT_DIM),
-            );
+            push_span(job, start, &code[start..pos], pal::SYN_TEXT);
         }
     }
 
-    if let Some(c) = comment {
-        job.append(c, 0.0, egui::TextFormat::simple(font.clone(), pal::COMMENT));
+    if let Some(c_off) = comment_off {
+        push_span(job, c_off, &line[c_off..], pal::SYN_COMMENT);
     }
-    job
+    hits
 }
 
 fn is_kw(word: &str) -> bool {
@@ -1962,7 +2278,7 @@ fn is_primitive(word: &str) -> bool {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("QUICKHDR")
+            .with_title("quickhdr")
             .with_icon(make_window_icon())
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([820.0, 520.0]),
