@@ -2814,7 +2814,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "quickhdr"
+name = "quickheader"
 version = "0.1.0"
 dependencies = [
  "anyhow",

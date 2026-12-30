@@ -8,15 +8,15 @@ const IO_BUF_SIZE: usize = 64 * 1024;
 
 pub fn default_cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(dir).join("quickhdr");
+        return PathBuf::from(dir).join("quickheader");
     }
     if let Some(dir) = std::env::var_os("XDG_CACHE_HOME") {
-        return PathBuf::from(dir).join("quickhdr");
+        return PathBuf::from(dir).join("quickheader");
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".cache").join("quickhdr");
+        return PathBuf::from(home).join(".cache").join("quickheader");
     }
-    std::env::temp_dir().join("quickhdr")
+    std::env::temp_dir().join("quickheader")
 }
 
 pub fn winbindex_cache_path(cache_dir: &Path, module: &str) -> PathBuf {

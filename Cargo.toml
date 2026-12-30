@@ -1,5 +1,5 @@
 [package]
-name = "quickhdr"
+name = "quickheader"
 version = "0.1.0"
 edition = "2024"
 description = "Generate self-contained C headers for Windows types from Microsoft Symbol Server PDBs"
@@ -9,11 +9,11 @@ default = []
 gui = ["dep:eframe", "dep:rfd"]
 
 [[bin]]
-name = "quickhdr"
+name = "quickheader"
 path = "src/main.rs"
 
 [[bin]]
-name = "quickhdr-gui"
+name = "quickheader-gui"
 path = "src/bin/gui.rs"
 required-features = ["gui"]
 

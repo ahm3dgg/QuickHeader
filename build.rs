@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/quickhdr.ico");
-    println!("cargo:rerun-if-changed=assets/quickhdr.rc");
+    println!("cargo:rerun-if-changed=assets/quickheader.ico");
+    println!("cargo:rerun-if-changed=assets/quickheader.rc");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -12,8 +12,8 @@ fn main() {
         return;
     }
 
-    let rc_path = Path::new("assets/quickhdr.rc");
-    let ico_path = Path::new("assets/quickhdr.ico");
+    let rc_path = Path::new("assets/quickheader.rc");
+    let ico_path = Path::new("assets/quickheader.ico");
     if !rc_path.is_file() || !ico_path.is_file() {
         return;
     }
@@ -24,7 +24,7 @@ fn main() {
     };
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
-    let res_path = out_dir.join("quickhdr.res");
+    let res_path = out_dir.join("quickheader.res");
 
     let status = Command::new(&rc_exe)
         .args(["/nologo", "/fo"])

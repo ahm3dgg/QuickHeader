@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
-use quickhdr::cache;
-use quickhdr::symserver;
-use quickhdr::winbindex::Arch;
-use quickhdr::{GenerateRequest, SourceSpec, run_generate};
+use quickheader::cache;
+use quickheader::symserver;
+use quickheader::winbindex::Arch;
+use quickheader::{GenerateRequest, SourceSpec, run_generate};
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,10 +26,10 @@ impl From<ArchArg> for Arch {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "quickhdr",
+    name = "quickheader",
     version,
     about = "Generate self-contained C headers for Windows types from Microsoft Symbol Server PDBs",
-    after_help = "Examples:\n  quickhdr 26100 _EPROCESS\n  quickhdr 26100 _EPROCESS _ETHREAD -o kernel.h\n  quickhdr --pe C:\\Windows\\System32\\ntoskrnl.exe _EPROCESS _PEB -o kernel.h\n  quickhdr --pdb ntkrnlmp.pdb _EPROCESS -o eprocess.h"
+    after_help = "Examples:\n  quickheader 26100 _EPROCESS\n  quickheader 26100 _EPROCESS _ETHREAD -o kernel.h\n  quickheader --pe C:\\Windows\\System32\\ntoskrnl.exe _EPROCESS _PEB -o kernel.h\n  quickheader --pdb ntkrnlmp.pdb _EPROCESS -o eprocess.h"
 )]
 struct Cli {
     /// Windows build followed by one or more types, or just types when using --pe / --pdb
@@ -87,7 +87,7 @@ fn main() -> Result<()> {
         (SourceSpec::LocalPe { path }, cli.args)
     } else {
         if cli.args.len() < 2 {
-            bail!("missing TYPE argument(s); usage: quickhdr <BUILD> <TYPE>...");
+            bail!("missing TYPE argument(s); usage: quickheader <BUILD> <TYPE>...");
         }
         (
             SourceSpec::Winbindex {

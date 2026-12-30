@@ -301,7 +301,7 @@ pub fn generate_headers<'s, S: Source<'s> + 's>(
     writeln!(out).unwrap();
 
     if cg.uses_int128 {
-        writeln!(out, "struct _QUICKHDR_UINT128 {{").unwrap();
+        writeln!(out, "struct _QUICKHEADER_UINT128 {{").unwrap();
         writeln!(out, "    unsigned __int64 LowPart;").unwrap();
         writeln!(out, "    unsigned __int64 HighPart;").unwrap();
         writeln!(out, "}};").unwrap();
@@ -1789,7 +1789,7 @@ fn primitive_to_c(p: PrimitiveType) -> &'static str {
         PrimitiveKind::Octa
         | PrimitiveKind::UOcta
         | PrimitiveKind::I128
-        | PrimitiveKind::U128 => "struct _QUICKHDR_UINT128",
+        | PrimitiveKind::U128 => "struct _QUICKHEADER_UINT128",
         _ => "void",
     }
 }

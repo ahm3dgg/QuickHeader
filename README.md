@@ -1,4 +1,4 @@
-# quickhdr
+# QuickHeader
 
 Pulls Windows type definitions out of Microsoft Symbol Server PDBs by build number and spits out a single self-contained C header.
 
@@ -10,37 +10,37 @@ No `#include`s, no SDK headers needed. Works anywhere you can feed C types (debu
 # CLI only
 cargo build --release
 
-# GUI (builds target/release/quickhdr-gui.exe too)
+# GUI (builds target/release/quickheader-gui.exe too)
 cargo build --release --features gui
 ```
 
-CLI ends up at `target/release/quickhdr.exe` (or `target/release/quickhdr`). With `--features gui`, the desktop app ends up at `target/release/quickhdr-gui.exe` (same Build / PE image / Local PDB modes, live preview, filter, copy, and save).
+CLI ends up at `target/release/quickheader.exe` (or `target/release/quickheader`). With `--features gui`, the desktop app ends up at `target/release/quickheader-gui.exe` (same Build / PE image / Local PDB modes, live preview, filter, copy, and save).
 
 ## Usage
 
 ```sh
 # single type to stdout
-quickhdr 26100 _EPROCESS
+quickheader 26100 _EPROCESS
 
 # write to a file, exact UBR
-quickhdr 26100.10248 _EPROCESS -o eprocess.h
+quickheader 26100.10248 _EPROCESS -o eprocess.h
 
 # multiple types at once (space- or comma-separated)
-quickhdr 26100 _EPROCESS _ETHREAD _KTHREAD _PEB -o kernel.h
-quickhdr 26100 "_EPROCESS, _ETHREAD, _PEB" -o kernel.h
+quickheader 26100 _EPROCESS _ETHREAD _KTHREAD _PEB -o kernel.h
+quickheader 26100 "_EPROCESS, _ETHREAD, _PEB" -o kernel.h
 
 # different module or arch
-quickhdr 22621 _PEB -m ntdll.dll -a x64 -o peb.h
-quickhdr 19045 _TEB -m ntdll.dll -a x86 -o teb32.h
+quickheader 22621 _PEB -m ntdll.dll -a x64 -o peb.h
+quickheader 19045 _TEB -m ntdll.dll -a x86 -o teb32.h
 
 # from a local PE image (ntoskrnl.exe, ntdll.dll, etc.) instead of Winbindex
-quickhdr --pe C:\Windows\System32\ntoskrnl.exe _EPROCESS _ETHREAD -o kernel.h
+quickheader --pe C:\Windows\System32\ntoskrnl.exe _EPROCESS _ETHREAD -o kernel.h
 
 # already have the PDB
-quickhdr --pdb ntkrnlmp.pdb _KTHREAD -o kthread.h
+quickheader --pdb ntkrnlmp.pdb _KTHREAD -o kthread.h
 
 # expand pointer-referenced structs instead of forward-declaring them
-quickhdr 26100 _EPROCESS --follow-pointers -o eprocess_full.h
+quickheader 26100 _EPROCESS --follow-pointers -o eprocess_full.h
 ```
 
 Default module is `ntoskrnl.exe` and default arch is `x64`. If you give just a build number like `26100`, it picks the newest matching UBR in Winbindex.
@@ -64,7 +64,7 @@ Default module is `ntoskrnl.exe` and default arch is `x64`. If you give just a b
 2. Downloads the PDB from the Microsoft Symbol Server (cached).
 3. Scans only UDT records in the TPI stream, resolves dependencies once across all requested types, handles overlapping unions/bitfields and packing, and writes out the header.
 
-Cache lives in `%LOCALAPPDATA%\quickhdr` on Windows or `$XDG_CACHE_HOME/quickhdr` (`~/.cache/quickhdr`) on Unix.
+Cache lives in `%LOCALAPPDATA%\quickheader` on Windows or `$XDG_CACHE_HOME/quickheader` (`~/.cache/quickheader`) on Unix.
 
 After the first run for a build, lookups are completely offline and take ~20 ms for a full `ntkrnlmp.pdb` header (including multiple types at once).
 

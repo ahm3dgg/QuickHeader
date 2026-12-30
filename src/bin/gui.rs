@@ -5,10 +5,10 @@ use eframe::egui::{
     PopupCloseBehavior, Pos2, Rect, RichText, ScrollArea, Sense, Shadow, Stroke, StrokeKind,
     TextEdit, TextStyle, TextureHandle, TextureOptions, Vec2, text::LayoutJob,
 };
-use quickhdr::cache;
-use quickhdr::symserver::DEFAULT_SYMBOL_SERVER;
-use quickhdr::winbindex::Arch;
-use quickhdr::{
+use quickheader::cache;
+use quickheader::symserver::DEFAULT_SYMBOL_SERVER;
+use quickheader::winbindex::Arch;
+use quickheader::{
     GenerateRequest, SourceSpec, TypeEntry, generate_from_pdb_bytes, list_types_from_pdb_bytes,
     parse_type_list, resolve_pdb_source,
 };
@@ -148,6 +148,206 @@ fn rasterize_sprite(rows: &[&str], scale: usize) -> ColorImage {
         }
     }
     ColorImage::new([w * scale, h * scale], pixels)
+}
+
+fn title_glyph(ch: char) -> &'static [&'static str] {
+    match ch {
+        'Q' => &[
+            ".###.",
+            "#...#",
+            "#...#",
+            "#...#",
+            "#.#.#",
+            "#..#.",
+            ".##.#",
+            "....#",
+        ],
+        'u' => &[
+            "....",
+            "....",
+            "#..#",
+            "#..#",
+            "#..#",
+            "#..#",
+            ".###",
+            "....",
+        ],
+        'i' => &[
+            "#",
+            ".",
+            "#",
+            "#",
+            "#",
+            "#",
+            "#",
+            ".",
+        ],
+        'c' => &[
+            "....",
+            "....",
+            ".###",
+            "#...",
+            "#...",
+            "#...",
+            ".###",
+            "....",
+        ],
+        'k' => &[
+            "#...",
+            "#...",
+            "#..#",
+            "#.#.",
+            "##..",
+            "#.#.",
+            "#..#",
+            "....",
+        ],
+        'H' => &[
+            "#...#",
+            "#...#",
+            "#...#",
+            "#####",
+            "#...#",
+            "#...#",
+            "#...#",
+            ".....",
+        ],
+        'e' => &[
+            "....",
+            "....",
+            ".##.",
+            "#..#",
+            "####",
+            "#...",
+            ".###",
+            "....",
+        ],
+        'a' => &[
+            "....",
+            "....",
+            ".###",
+            "...#",
+            ".###",
+            "#..#",
+            ".###",
+            "....",
+        ],
+        'd' => &[
+            "...#",
+            "...#",
+            ".###",
+            "#..#",
+            "#..#",
+            "#..#",
+            ".###",
+            "....",
+        ],
+        'r' => &[
+            "...",
+            "...",
+            "#.#",
+            "##.",
+            "#..",
+            "#..",
+            "#..",
+            "...",
+        ],
+        _ => &["."],
+    }
+}
+
+/// Builds a crisp outlined + vertically-shaded pixel-art wordmark for "QuickHeader".
+fn rasterize_title_sprite(scale: usize) -> ColorImage {
+    const WORD: &str = "QuickHeader";
+    const SPLIT_AT: usize = 5; // "Quick" | "Header"
+    const GLYPH_H: usize = 8;
+
+    let glyphs: Vec<&[&str]> = WORD.chars().map(title_glyph).collect();
+    let total_glyph_w: usize = glyphs
+        .iter()
+        .map(|g| g[0].len())
+        .sum::<usize>()
+        + glyphs.len().saturating_sub(1);
+
+    // Padding: 1px outline on all sides + 1px extra drop shadow on bottom/right
+    let base_w = total_glyph_w + 3;
+    let base_h = GLYPH_H + 3;
+
+    // 0 = empty, 1 = "Quick", 2 = "Header"
+    let mut mask = vec![0u8; base_w * base_h];
+    let mut cur_x = 1usize;
+    for (gi, glyph) in glyphs.iter().enumerate() {
+        let group = if gi < SPLIT_AT { 1u8 } else { 2u8 };
+        let gw = glyph[0].len();
+        for (ry, row) in glyph.iter().enumerate() {
+            for (rx, ch) in row.chars().enumerate() {
+                if ch == '#' {
+                    mask[(ry + 1) * base_w + (cur_x + rx)] = group;
+                }
+            }
+        }
+        cur_x += gw + 1;
+    }
+
+    let get_mask = |x: isize, y: isize| -> u8 {
+        if x < 0 || y < 0 || x >= base_w as isize || y >= base_h as isize {
+            0
+        } else {
+            mask[y as usize * base_w + x as usize]
+        }
+    };
+
+    let mut base_pixels = vec![Color32::TRANSPARENT; base_w * base_h];
+    for y in 0..base_h {
+        for x in 0..base_w {
+            let m = get_mask(x as isize, y as isize);
+            if m != 0 {
+                // Simple 3-band vertical pixel shading
+                let color = if m == 1 {
+                    match y {
+                        0..=2 => Color32::from_rgb(0xf4, 0xef, 0xe2),
+                        3..=5 => pal::TEXT,
+                        _ => Color32::from_rgb(0xc2, 0xba, 0xa6),
+                    }
+                } else {
+                    match y {
+                        0..=2 => Color32::from_rgb(0x9b, 0xc7, 0x8e),
+                        3..=5 => pal::SAGE,
+                        _ => Color32::from_rgb(0x58, 0x7f, 0x4f),
+                    }
+                };
+                base_pixels[y * base_w + x] = color;
+            } else {
+                let xi = x as isize;
+                let yi = y as isize;
+                let touches_outline = get_mask(xi - 1, yi) != 0
+                    || get_mask(xi + 1, yi) != 0
+                    || get_mask(xi, yi - 1) != 0
+                    || get_mask(xi, yi + 1) != 0;
+                let is_shadow = get_mask(xi - 1, yi - 1) != 0
+                    || get_mask(xi - 2, yi - 1) != 0
+                    || get_mask(xi - 1, yi - 2) != 0;
+                if touches_outline || is_shadow {
+                    base_pixels[y * base_w + x] = pal::INK;
+                }
+            }
+        }
+    }
+
+    let out_w = base_w * scale;
+    let out_h = base_h * scale;
+    let mut pixels = vec![Color32::TRANSPARENT; out_w * out_h];
+    for y in 0..base_h {
+        for x in 0..base_w {
+            let c = base_pixels[y * base_w + x];
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    pixels[(y * scale + dy) * out_w + (x * scale + dx)] = c;
+                }
+            }
+        }
+    }
+    ColorImage::new([out_w, out_h], pixels)
 }
 
 fn make_window_icon() -> Arc<IconData> {
@@ -497,8 +697,9 @@ enum WorkerMsg {
     Error(String),
 }
 
-struct QuickHdrApp {
+struct QuickHeaderApp {
     logo_tex: Option<TextureHandle>,
+    title_tex: Option<TextureHandle>,
     empty_tex: Option<TextureHandle>,
     theme_applied: bool,
 
@@ -553,12 +754,13 @@ struct QuickHdrApp {
     copied_until: Option<Instant>,
 }
 
-impl Default for QuickHdrApp {
+impl Default for QuickHeaderApp {
     fn default() -> Self {
         let mut selected_set = HashSet::new();
         selected_set.insert("_EPROCESS".to_string());
         Self {
             logo_tex: None,
+            title_tex: None,
             empty_tex: None,
             theme_applied: false,
 
@@ -615,7 +817,7 @@ impl Default for QuickHdrApp {
     }
 }
 
-impl QuickHdrApp {
+impl QuickHeaderApp {
     fn ensure_assets(&mut self, ctx: &egui::Context) {
         if !self.theme_applied {
             apply_pixel_theme(ctx);
@@ -624,6 +826,10 @@ impl QuickHdrApp {
         if self.logo_tex.is_none() {
             let img = rasterize_sprite(&LOGO_SPRITE, 3);
             self.logo_tex = Some(ctx.load_texture("logo_sprite", img, TextureOptions::NEAREST));
+        }
+        if self.title_tex.is_none() {
+            let img = rasterize_title_sprite(1);
+            self.title_tex = Some(ctx.load_texture("title_sprite", img, TextureOptions::NEAREST));
         }
         if self.empty_tex.is_none() {
             let img = rasterize_sprite(&EMPTY_SPRITE, 4);
@@ -1418,7 +1624,7 @@ impl QuickHdrApp {
     }
 }
 
-impl eframe::App for QuickHdrApp {
+impl eframe::App for QuickHeaderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.ensure_assets(&ctx);
@@ -1442,24 +1648,16 @@ impl eframe::App for QuickHdrApp {
                         ui.image((tex.id(), Vec2::splat(44.0)));
                     }
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let (title_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(165.0, 26.0), Sense::hover());
-                        let font = FontId::new(22.0, FontFamily::Monospace);
-                        ui.painter().text(
-                            title_rect.left_center() + Vec2::new(2.0, 2.0),
-                            egui::Align2::LEFT_CENTER,
-                            "quickhdr",
-                            font.clone(),
-                            pal::INK,
-                        );
-                        ui.painter().text(
-                            title_rect.left_center(),
-                            egui::Align2::LEFT_CENTER,
-                            "quickhdr",
-                            font,
-                            pal::TEXT,
-                        );
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if let Some(tex) = &self.title_tex {
+                            let native = tex.resolution_vec2();
+                            let scale = if ui.available_width() >= native.x * 4.0 {
+                                4.0
+                            } else {
+                                3.0
+                            };
+                            ui.image((tex.id(), native * scale));
+                        }
                         ui.label(
                             RichText::new("PDB to C header")
                                 .size(12.0)
@@ -2702,15 +2900,15 @@ fn is_primitive(word: &str) -> bool {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("quickhdr")
+            .with_title("QuickHeader")
             .with_icon(make_window_icon())
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([820.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "quickhdr",
+        "QuickHeader",
         options,
-        Box::new(|_cc| Ok(Box::new(QuickHdrApp::default()))),
+        Box::new(|_cc| Ok(Box::new(QuickHeaderApp::default()))),
     )
 }

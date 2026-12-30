@@ -297,7 +297,7 @@ pub fn resolve_from_winbindex(
         let http = crate::symserver::get_or_init_agent(agent);
         let resp = http
             .get(&url)
-            .header("User-Agent", "quickhdr/0.1")
+            .header("User-Agent", "quickheader/0.1")
             .call()
             .with_context(|| format!("failed to fetch Winbindex index from {url}"))?;
 

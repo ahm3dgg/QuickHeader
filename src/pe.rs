@@ -462,7 +462,7 @@ mod tests {
         pe[cv + 20..cv + 24].copy_from_slice(&2u32.to_le_bytes());
         pe[cv + 24..cv + 24 + name.len()].copy_from_slice(name);
 
-        let tmp = std::env::temp_dir().join(format!("quickhdr_test_{}.exe", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("quickheader_test_{}.exe", std::process::id()));
         std::fs::write(&tmp, &pe).unwrap();
         let info = extract_info_from_file(&tmp).unwrap();
         let _ = std::fs::remove_file(&tmp);
