@@ -1804,6 +1804,10 @@ impl QuickHeaderApp {
 }
 
 impl eframe::App for QuickHeaderApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        pal::EDITOR_BG.to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.ensure_assets(&ctx);
@@ -1823,6 +1827,8 @@ impl eframe::App for QuickHeaderApp {
                     .inner_margin(Margin::same(12)),
             )
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width());
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 ui.horizontal(|ui| {
                     if let Some(tex) = &self.logo_tex {
                         ui.image((tex.id(), Vec2::splat(44.0)));
