@@ -1955,6 +1955,25 @@ impl eframe::App for QuickHdrApp {
                         );
                     }
 
+                    let mut clear_search = false;
+                    if !self.search.is_empty()
+                        && pixel_button(
+                            ui,
+                            "×",
+                            Vec2::new(24.0, 24.0),
+                            pal::BG_SURFACE,
+                            pal::BRICK_BG,
+                            pal::BEVEL_HI,
+                            pal::BEVEL_LO,
+                            pal::BRICK,
+                            true,
+                        )
+                        .on_hover_text("Clear search (Esc)")
+                        .clicked()
+                    {
+                        clear_search = true;
+                    }
+
                     let find_resp = ui.add(
                         TextEdit::singleline(&mut self.search)
                             .id_salt("editor_find_box")
@@ -1967,7 +1986,16 @@ impl eframe::App for QuickHdrApp {
                         find_resp.request_focus();
                         self.focus_find_next_frame = false;
                     }
-                    if find_resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+                    if esc_pressed
+                        && (find_resp.has_focus()
+                            || (!Popup::is_any_open(&ctx) && !self.search.is_empty()))
+                    {
+                        clear_search = true;
+                        find_resp.surrender_focus();
+                    } else if find_resp.lost_focus()
+                        && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
                         if has_matches {
                             let shift = ctx.input(|i| i.modifiers.shift);
                             let len = self.search_matches.len();
@@ -1980,6 +2008,16 @@ impl eframe::App for QuickHdrApp {
                             self.cached_galley = None;
                         }
                         find_resp.request_focus();
+                    }
+
+                    if clear_search {
+                        self.search.clear();
+                        self.search_cache_key = (self.output_rev, String::new());
+                        self.search_matches.clear();
+                        self.current_match_idx = 0;
+                        self.pending_jump_to_match = false;
+                        self.cached_galley = None;
+                        find_resp.surrender_focus();
                     }
                 });
 
