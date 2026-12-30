@@ -1,0 +1,75 @@
+# quickhdr
+
+Pulls Windows type definitions out of Microsoft Symbol Server PDBs by build number and spits out a single self-contained C header.
+
+No `#include`s, no SDK headers needed. Works anywhere you can feed C types (debuggers, disassemblers, MSVC, Clang, C parsers).
+
+## Build
+
+```sh
+# CLI only
+cargo build --release
+
+# GUI (builds target/release/quickhdr-gui.exe too)
+cargo build --release --features gui
+```
+
+CLI ends up at `target/release/quickhdr.exe` (or `target/release/quickhdr`). With `--features gui`, the desktop app ends up at `target/release/quickhdr-gui.exe` (same Build / PE image / Local PDB modes, live preview, filter, copy, and save).
+
+## Usage
+
+```sh
+# single type to stdout
+quickhdr 26100 _EPROCESS
+
+# write to a file, exact UBR
+quickhdr 26100.10248 _EPROCESS -o eprocess.h
+
+# multiple types at once (space- or comma-separated)
+quickhdr 26100 _EPROCESS _ETHREAD _KTHREAD _PEB -o kernel.h
+quickhdr 26100 "_EPROCESS, _ETHREAD, _PEB" -o kernel.h
+
+# different module or arch
+quickhdr 22621 _PEB -m ntdll.dll -a x64 -o peb.h
+quickhdr 19045 _TEB -m ntdll.dll -a x86 -o teb32.h
+
+# from a local PE image (ntoskrnl.exe, ntdll.dll, etc.) instead of Winbindex
+quickhdr --pe C:\Windows\System32\ntoskrnl.exe _EPROCESS _ETHREAD -o kernel.h
+
+# already have the PDB
+quickhdr --pdb ntkrnlmp.pdb _KTHREAD -o kthread.h
+
+# expand pointer-referenced structs instead of forward-declaring them
+quickhdr 26100 _EPROCESS --follow-pointers -o eprocess_full.h
+```
+
+Default module is `ntoskrnl.exe` and default arch is `x64`. If you give just a build number like `26100`, it picks the newest matching UBR in Winbindex.
+
+## Options
+
+- `-m, --module <MODULE>` - PE filename to resolve via Winbindex (default: `ntoskrnl.exe`)
+- `-a, --arch <ARCH>` - `x64`, `x86`, or `arm64` (auto-detected with `--pe`, defaults to `x64` otherwise)
+- `-o, --output <FILE>` - output path (stdout if omitted)
+- `-p, --pe <PATH>` - extract PDB ID directly from a local PE image instead of using Winbindex
+- `--pdb <PATH>` - use a local PDB, skip all lookups/downloads
+- `--symbol-server <URL>` - alternate symbol server URL
+- `--cache-dir <DIR>` - override cache location
+- `--no-cache` - bypass cached index, RSDS, and PDB files
+- `--follow-pointers` - emit full definitions for pointer targets instead of forward declarations
+- `--no-offsets` - drop `/* 0x... */` offset comments
+
+## How it works
+
+1. Either resolves the PE from Winbindex (cached locally as a small flat binary `.idx` file) and fetches its CodeView RSDS record over HTTP range requests, or reads the RSDS record straight from `--pe` with a few small seeks.
+2. Downloads the PDB from the Microsoft Symbol Server (cached).
+3. Scans only UDT records in the TPI stream, resolves dependencies once across all requested types, handles overlapping unions/bitfields and packing, and writes out the header.
+
+Cache lives in `%LOCALAPPDATA%\quickhdr` on Windows or `$XDG_CACHE_HOME/quickhdr` (`~/.cache/quickhdr`) on Unix.
+
+After the first run for a build, lookups are completely offline and take ~20 ms for a full `ntkrnlmp.pdb` header (including multiple types at once).
+
+## Tests
+
+```sh
+cargo test
+```
