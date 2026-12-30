@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, text::LayoutJob};
+use eframe::egui::{self, Color32, Popup, PopupCloseBehavior, RichText, ScrollArea, TextEdit, text::LayoutJob};
 use quickhdr::cache;
 use quickhdr::symserver::DEFAULT_SYMBOL_SERVER;
 use quickhdr::winbindex::Arch;
 use quickhdr::{
-    GenerateRequest, SourceSpec, generate_from_pdb_bytes, parse_type_list, resolve_pdb_source,
+    GenerateRequest, SourceSpec, TypeEntry, generate_from_pdb_bytes, list_types_from_pdb_bytes,
+    parse_type_list, resolve_pdb_source,
 };
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -50,11 +52,17 @@ impl ArchChoice {
 
 struct CachedPdb {
     path: PathBuf,
+    label: String,
     bytes: Vec<u8>,
 }
 
 enum WorkerMsg {
     Status(String),
+    TypesLoaded {
+        pdb_cache: CachedPdb,
+        types: Vec<TypeEntry>,
+        elapsed_ms: f64,
+    },
     Done {
         header: String,
         resolved_names: Vec<String>,
@@ -62,6 +70,7 @@ enum WorkerMsg {
         elapsed_ms: f64,
         arch: Arch,
         pdb_cache: Option<CachedPdb>,
+        types: Option<Vec<TypeEntry>>,
     },
     Error(String),
 }
@@ -73,12 +82,21 @@ struct QuickHdrApp {
     pe_path: String,
     pdb_path: String,
     arch: ArchChoice,
-    types_input: String,
     follow_pointers: bool,
     include_offsets: bool,
     use_cache: bool,
     symbol_server: String,
     cache_dir: String,
+
+    selected_types: Vec<String>,
+    selected_set: HashSet<String>,
+    type_catalog: Vec<TypeEntry>,
+    loaded_pdb_label: String,
+    type_search: String,
+    last_search_query: String,
+    filtered_indices: Vec<usize>,
+    focus_search_next_frame: bool,
+    popup_was_open: bool,
 
     running: bool,
     status: String,
@@ -95,6 +113,8 @@ struct QuickHdrApp {
 
 impl Default for QuickHdrApp {
     fn default() -> Self {
+        let mut selected_set = HashSet::new();
+        selected_set.insert("_EPROCESS".to_string());
         Self {
             mode: SourceMode::Build,
             build: "26100".to_string(),
@@ -102,12 +122,21 @@ impl Default for QuickHdrApp {
             pe_path: String::new(),
             pdb_path: String::new(),
             arch: ArchChoice::X64,
-            types_input: "_EPROCESS".to_string(),
             follow_pointers: false,
             include_offsets: true,
             use_cache: true,
             symbol_server: DEFAULT_SYMBOL_SERVER.to_string(),
             cache_dir: cache::default_cache_dir().display().to_string(),
+
+            selected_types: vec!["_EPROCESS".to_string()],
+            selected_set,
+            type_catalog: Vec::new(),
+            loaded_pdb_label: String::new(),
+            type_search: String::new(),
+            last_search_query: String::new(),
+            filtered_indices: Vec::new(),
+            focus_search_next_frame: false,
+            popup_was_open: false,
 
             running: false,
             status: "Ready".to_string(),
@@ -125,12 +154,145 @@ impl Default for QuickHdrApp {
 }
 
 impl QuickHdrApp {
+    fn toggle_type(&mut self, name: &str) {
+        if self.selected_set.contains(name) {
+            self.selected_set.remove(name);
+            self.selected_types.retain(|t| t != name);
+        } else {
+            self.selected_set.insert(name.to_string());
+            self.selected_types.push(name.to_string());
+        }
+    }
+
+    fn clear_selected_types(&mut self) {
+        self.selected_types.clear();
+        self.selected_set.clear();
+    }
+
+    fn set_catalog(&mut self, types: Vec<TypeEntry>, label: String) {
+        self.type_catalog = types;
+        self.loaded_pdb_label = label;
+        self.last_search_query.clear();
+        self.rebuild_type_filter();
+    }
+
+    fn rebuild_type_filter(&mut self) {
+        let needle = self.type_search.trim().to_ascii_lowercase();
+        self.last_search_query = self.type_search.clone();
+        self.filtered_indices.clear();
+
+        if needle.is_empty() {
+            self.filtered_indices.extend(0..self.type_catalog.len());
+            return;
+        }
+
+        let needle_no_us = needle.strip_prefix('_').unwrap_or(&needle);
+        let mut prefix_hits = Vec::new();
+        let mut sub_hits = Vec::new();
+
+        for (i, entry) in self.type_catalog.iter().enumerate() {
+            let nl = entry.name_lower.as_str();
+            let nl_no_us = nl.strip_prefix('_').unwrap_or(nl);
+            if nl.starts_with(&needle) || nl_no_us.starts_with(needle_no_us) {
+                prefix_hits.push(i);
+            } else if nl.contains(&needle) {
+                sub_hits.push(i);
+            }
+        }
+
+        self.filtered_indices.reserve(prefix_hits.len() + sub_hits.len());
+        self.filtered_indices.extend(prefix_hits);
+        self.filtered_indices.extend(sub_hits);
+    }
+
+    fn build_source(&mut self) -> Option<SourceSpec> {
+        match self.mode {
+            SourceMode::Build => {
+                let build = self.build.trim().to_string();
+                let module = self.module.trim().to_string();
+                if build.is_empty() {
+                    self.error = Some("Enter a Windows build number.".to_string());
+                    return None;
+                }
+                if module.is_empty() {
+                    self.error = Some("Enter a module filename (e.g. ntoskrnl.exe).".to_string());
+                    return None;
+                }
+                Some(SourceSpec::Winbindex { build, module })
+            }
+            SourceMode::LocalPe => {
+                let p = self.pe_path.trim();
+                if p.is_empty() {
+                    self.error = Some("Choose a local PE file.".to_string());
+                    return None;
+                }
+                Some(SourceSpec::LocalPe {
+                    path: PathBuf::from(p),
+                })
+            }
+            SourceMode::LocalPdb => {
+                let p = self.pdb_path.trim();
+                if p.is_empty() {
+                    self.error = Some("Choose a local PDB file.".to_string());
+                    return None;
+                }
+                Some(SourceSpec::LocalPdb {
+                    path: PathBuf::from(p),
+                })
+            }
+        }
+    }
+
+    fn build_request(&mut self, raw_types: Vec<String>) -> Option<GenerateRequest> {
+        let source = self.build_source()?;
+        let arch = match self.mode {
+            SourceMode::LocalPe => self.arch.into_opt(),
+            _ => Some(self.arch.into_opt().unwrap_or(Arch::X64)),
+        };
+        let cache_dir = if self.cache_dir.trim().is_empty() {
+            cache::default_cache_dir()
+        } else {
+            PathBuf::from(self.cache_dir.trim())
+        };
+        let symbol_server = if self.symbol_server.trim().is_empty() {
+            DEFAULT_SYMBOL_SERVER.to_string()
+        } else {
+            self.symbol_server.trim().to_string()
+        };
+
+        Some(GenerateRequest {
+            source,
+            raw_types,
+            arch,
+            symbol_server,
+            cache_dir,
+            use_cache: self.use_cache,
+            follow_pointers: self.follow_pointers,
+            include_offsets: self.include_offsets,
+        })
+    }
+
     fn poll_worker(&mut self, ctx: &egui::Context) {
         let mut finished = false;
+        let mut pending_catalog: Option<(Vec<TypeEntry>, String)> = None;
         if let Some(rx) = &self.rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
                     WorkerMsg::Status(s) => self.status = s,
+                    WorkerMsg::TypesLoaded {
+                        pdb_cache,
+                        types,
+                        elapsed_ms,
+                    } => {
+                        let count = types.len();
+                        let label = pdb_cache.label.clone();
+                        pending_catalog = Some((types, label));
+                        self.mem_pdb = Some(pdb_cache);
+                        self.status = format!("Loaded {count} types in {elapsed_ms:.1} ms");
+                        self.error = None;
+                        self.running = false;
+                        finished = true;
+                    }
                     WorkerMsg::Done {
                         header,
                         resolved_names,
@@ -138,6 +300,7 @@ impl QuickHdrApp {
                         elapsed_ms,
                         arch,
                         pdb_cache,
+                        types,
                     } => {
                         let kb = header.len() as f64 / 1024.0;
                         let count = resolved_names.len();
@@ -150,6 +313,9 @@ impl QuickHdrApp {
                         self.error = None;
                         self.output_lines = header.lines().map(str::to_string).collect();
                         self.output = header;
+                        if let Some(list) = types {
+                            pending_catalog = Some((list, pdb_label));
+                        }
                         if let Some(c) = pdb_cache {
                             self.mem_pdb = Some(c);
                         }
@@ -165,6 +331,9 @@ impl QuickHdrApp {
                 }
             }
         }
+        if let Some((types, label)) = pending_catalog {
+            self.set_catalog(types, label);
+        }
         if finished {
             self.rx = None;
         }
@@ -173,98 +342,82 @@ impl QuickHdrApp {
         }
     }
 
+    fn start_load_types(&mut self, ctx: &egui::Context) {
+        if self.running {
+            return;
+        }
+        let Some(req) = self.build_request(vec!["_LIST_ENTRY".to_string()]) else {
+            return;
+        };
+
+        let cached_pdb = self.mem_pdb.take();
+        let (tx, rx) = mpsc::channel();
+        let ctx_clone = ctx.clone();
+
+        self.running = true;
+        self.error = None;
+        self.status = "Loading types...".to_string();
+        self.rx = Some(rx);
+
+        thread::spawn(move || {
+            let start = Instant::now();
+            let result = (|| -> anyhow::Result<WorkerMsg> {
+                let (pdb_path, _arch, pdb_label, _banner) =
+                    resolve_pdb_source(&req, &req.raw_types, |msg| {
+                        let _ = tx.send(WorkerMsg::Status(msg.to_string()));
+                        ctx_clone.request_repaint();
+                    })?;
+
+                let pdb_bytes = match cached_pdb {
+                    Some(c) if c.path == pdb_path && req.use_cache => c.bytes,
+                    _ => {
+                        let _ = tx.send(WorkerMsg::Status("Reading PDB...".to_string()));
+                        ctx_clone.request_repaint();
+                        fs::read(&pdb_path)?
+                    }
+                };
+
+                let _ = tx.send(WorkerMsg::Status("Indexing types...".to_string()));
+                ctx_clone.request_repaint();
+                let types = list_types_from_pdb_bytes(&pdb_bytes)?;
+
+                Ok(WorkerMsg::TypesLoaded {
+                    pdb_cache: CachedPdb {
+                        path: pdb_path,
+                        label: pdb_label,
+                        bytes: pdb_bytes,
+                    },
+                    types,
+                    elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                })
+            })();
+
+            match result {
+                Ok(msg) => {
+                    let _ = tx.send(msg);
+                }
+                Err(err) => {
+                    let _ = tx.send(WorkerMsg::Error(format!("{err:#}")));
+                }
+            }
+            ctx_clone.request_repaint();
+        });
+    }
+
     fn start_generate(&mut self, ctx: &egui::Context) {
         if self.running {
             return;
         }
-
-        let source = match self.mode {
-            SourceMode::Build => {
-                let build = self.build.trim().to_string();
-                let module = self.module.trim().to_string();
-                if build.is_empty() {
-                    self.error = Some("Enter a Windows build number.".to_string());
-                    return;
-                }
-                if module.is_empty() {
-                    self.error = Some("Enter a module filename (e.g. ntoskrnl.exe).".to_string());
-                    return;
-                }
-                SourceSpec::Winbindex { build, module }
-            }
-            SourceMode::LocalPe => {
-                let p = self.pe_path.trim();
-                if p.is_empty() {
-                    self.error = Some("Choose a local PE file.".to_string());
-                    return;
-                }
-                SourceSpec::LocalPe {
-                    path: PathBuf::from(p),
-                }
-            }
-            SourceMode::LocalPdb => {
-                let p = self.pdb_path.trim();
-                if p.is_empty() {
-                    self.error = Some("Choose a local PDB file.".to_string());
-                    return;
-                }
-                SourceSpec::LocalPdb {
-                    path: PathBuf::from(p),
-                }
-            }
-        };
-
-        let raw_types: Vec<String> = self
-            .types_input
-            .split([',', '\n', '\r', ' ', '\t'])
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        // Support keyword prefixes like "struct _EPROCESS" inside multiline/comma entries
-        let raw_types = if self.types_input.contains(',') || self.types_input.contains('\n') {
-            self.types_input
-                .split([',', '\n', '\r'])
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect()
-        } else {
-            raw_types
-        };
-
-        if raw_types.is_empty() {
-            self.error = Some("Enter at least one type name.".to_string());
+        if self.selected_types.is_empty() {
+            self.error = Some("Select at least one type from the dropdown.".to_string());
             return;
         }
-
-        let arch = match self.mode {
-            SourceMode::LocalPe => self.arch.into_opt(),
-            _ => Some(self.arch.into_opt().unwrap_or(Arch::X64)),
-        };
-
-        let cache_dir = if self.cache_dir.trim().is_empty() {
-            cache::default_cache_dir()
-        } else {
-            PathBuf::from(self.cache_dir.trim())
-        };
-        let symbol_server = if self.symbol_server.trim().is_empty() {
-            DEFAULT_SYMBOL_SERVER.to_string()
-        } else {
-            self.symbol_server.trim().to_string()
-        };
-
-        let req = GenerateRequest {
-            source,
-            raw_types,
-            arch,
-            symbol_server,
-            cache_dir,
-            use_cache: self.use_cache,
-            follow_pointers: self.follow_pointers,
-            include_offsets: self.include_offsets,
+        let Some(req) = self.build_request(self.selected_types.clone()) else {
+            return;
         };
 
         let cached_pdb = self.mem_pdb.take();
+        let need_catalog = self.type_catalog.is_empty();
         let (tx, rx) = mpsc::channel();
         let ctx_clone = ctx.clone();
 
@@ -283,13 +436,15 @@ impl QuickHdrApp {
                         ctx_clone.request_repaint();
                     })?;
 
-                let pdb_bytes = match cached_pdb {
-                    Some(c) if c.path == pdb_path && req.use_cache => c.bytes,
-                    _ => {
-                        let _ = tx.send(WorkerMsg::Status("Reading PDB...".to_string()));
-                        ctx_clone.request_repaint();
-                        fs::read(&pdb_path)?
-                    }
+                let same_pdb = cached_pdb
+                    .as_ref()
+                    .is_some_and(|c| c.path == pdb_path && req.use_cache);
+                let pdb_bytes = if same_pdb {
+                    cached_pdb.unwrap().bytes
+                } else {
+                    let _ = tx.send(WorkerMsg::Status("Reading PDB...".to_string()));
+                    ctx_clone.request_repaint();
+                    fs::read(&pdb_path)?
                 };
 
                 let _ = tx.send(WorkerMsg::Status("Generating header...".to_string()));
@@ -298,13 +453,19 @@ impl QuickHdrApp {
                 let out = generate_from_pdb_bytes(
                     &pdb_bytes,
                     pdb_path.clone(),
-                    pdb_label,
+                    pdb_label.clone(),
                     arch,
                     banner,
                     &requested_types,
                     req.follow_pointers,
                     req.include_offsets,
                 )?;
+
+                let types = if need_catalog || !same_pdb {
+                    list_types_from_pdb_bytes(&pdb_bytes).ok()
+                } else {
+                    None
+                };
 
                 Ok(WorkerMsg::Done {
                     header: out.header,
@@ -314,8 +475,10 @@ impl QuickHdrApp {
                     arch: out.arch,
                     pdb_cache: Some(CachedPdb {
                         path: pdb_path,
+                        label: pdb_label,
                         bytes: pdb_bytes,
                     }),
+                    types,
                 })
             })();
 
@@ -336,9 +499,8 @@ impl QuickHdrApp {
             return;
         }
         let default_name = self
-            .types_input
-            .split([',', '\n', '\r', ' ', '\t'])
-            .find(|s| !s.is_empty())
+            .selected_types
+            .first()
             .map(|s| format!("{s}.h"))
             .unwrap_or_else(|| "types.h".to_string());
         if let Some(path) = rfd::FileDialog::new()
@@ -357,6 +519,218 @@ impl QuickHdrApp {
             }
         }
     }
+
+    fn show_type_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Types").strong());
+            if !self.type_catalog.is_empty() {
+                ui.label(
+                    RichText::new(format!("({})", self.type_catalog.len()))
+                        .small()
+                        .weak(),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !self.running,
+                        egui::Button::new(if self.type_catalog.is_empty() {
+                            "Load types"
+                        } else {
+                            "Reload"
+                        })
+                        .small(),
+                    )
+                    .clicked()
+                {
+                    self.start_load_types(ctx);
+                }
+            });
+        });
+
+        let btn_text = match self.selected_types.len() {
+            0 => "Select types...".to_string(),
+            1 => format!("{}  ▾", self.selected_types[0]),
+            n => format!("{} + {} more  ▾", self.selected_types[0], n - 1),
+        };
+        let btn = egui::Button::new(btn_text).min_size(egui::vec2(ui.available_width(), 28.0));
+        let btn_resp = ui.add(btn);
+
+        let popup_id = btn_resp.id.with("type_picker_popup");
+        let is_open_now = Popup::is_id_open(ctx, popup_id);
+        if is_open_now && !self.popup_was_open {
+            self.focus_search_next_frame = true;
+            if self.filtered_indices.is_empty() && !self.type_catalog.is_empty() {
+                self.rebuild_type_filter();
+            }
+        }
+        self.popup_was_open = is_open_now;
+
+        let mut close_popup = false;
+        Popup::menu(&btn_resp)
+            .id(popup_id)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .width(ui.available_width().max(300.0))
+            .show(|ui| {
+                ui.set_min_width(290.0);
+                let search_id = ui.scope_id().with("type_search_box");
+                let search_resp = ui.add(
+                    TextEdit::singleline(&mut self.type_search)
+                        .id(search_id)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(if self.type_catalog.is_empty() {
+                            "Load types or type a name to add..."
+                        } else {
+                            "Search types..."
+                        }),
+                );
+                if self.focus_search_next_frame {
+                    search_resp.request_focus();
+                    self.focus_search_next_frame = false;
+                }
+
+                if self.type_search != self.last_search_query {
+                    self.rebuild_type_filter();
+                }
+
+                let query_trimmed = self.type_search.trim().to_string();
+                let exact_in_catalog = !query_trimmed.is_empty()
+                    && self
+                        .type_catalog
+                        .iter()
+                        .any(|e| e.name.eq_ignore_ascii_case(&query_trimmed));
+
+                if !query_trimmed.is_empty()
+                    && !exact_in_catalog
+                    && !self.selected_set.contains(&query_trimmed)
+                    && ui
+                        .button(format!("+ Add \"{query_trimmed}\""))
+                        .clicked()
+                {
+                    self.toggle_type(&query_trimmed);
+                }
+
+                ui.separator();
+
+                if self.type_catalog.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("No type list loaded yet.")
+                            .small()
+                            .weak(),
+                    );
+                    if ui
+                        .add_enabled(!self.running, egui::Button::new("Load types from source"))
+                        .clicked()
+                    {
+                        self.start_load_types(ctx);
+                    }
+                    ui.add_space(4.0);
+                } else {
+                    let row_height = 22.0;
+                    let total = self.filtered_indices.len();
+                    let mut toggle_name: Option<String> = None;
+
+                    ScrollArea::vertical()
+                        .max_height(260.0)
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_height, total, |ui, range| {
+                            for row in range {
+                                let idx = self.filtered_indices[row];
+                                let entry = &self.type_catalog[idx];
+                                let mut checked = self.selected_set.contains(&entry.name);
+                                let kind_color = match entry.kind {
+                                    "struct" => Color32::from_rgb(114, 178, 245),
+                                    "union" => Color32::from_rgb(224, 168, 108),
+                                    _ => Color32::from_rgb(142, 206, 138),
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.set_height(row_height);
+                                    if ui.checkbox(&mut checked, "").changed() {
+                                        toggle_name = Some(entry.name.clone());
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("{:<6}", entry.kind))
+                                            .monospace()
+                                            .small()
+                                            .color(kind_color),
+                                    );
+                                    let name_resp = ui.selectable_label(
+                                        checked,
+                                        RichText::new(&entry.name).monospace().small(),
+                                    );
+                                    if name_resp.clicked() {
+                                        toggle_name = Some(entry.name.clone());
+                                    }
+                                });
+                            }
+                        });
+
+                    if let Some(name) = toggle_name {
+                        self.toggle_type(&name);
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let count_text = if self.type_catalog.is_empty() {
+                        format!("{} selected", self.selected_types.len())
+                    } else {
+                        format!(
+                            "{} / {}  •  {} selected",
+                            self.filtered_indices.len(),
+                            self.type_catalog.len(),
+                            self.selected_types.len()
+                        )
+                    };
+                    ui.label(RichText::new(count_text).small().weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Done").clicked() {
+                            close_popup = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.selected_types.is_empty(),
+                                egui::Button::new("Clear").small(),
+                            )
+                            .clicked()
+                        {
+                            self.clear_selected_types();
+                        }
+                    });
+                });
+            });
+
+        if close_popup {
+            Popup::close_id(ctx, popup_id);
+        }
+
+        // Selected type chips
+        if !self.selected_types.is_empty() {
+            ui.add_space(4.0);
+            let mut remove_name: Option<String> = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                for name in &self.selected_types {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!("{name}  ×")).monospace().small(),
+                            )
+                            .corner_radius(3),
+                        )
+                        .on_hover_text("Remove")
+                        .clicked()
+                    {
+                        remove_name = Some(name.clone());
+                    }
+                }
+            });
+            if let Some(name) = remove_name {
+                self.toggle_type(&name);
+            }
+        }
+    }
 }
 
 impl eframe::App for QuickHdrApp {
@@ -368,8 +742,8 @@ impl eframe::App for QuickHdrApp {
 
         egui::Panel::left("controls")
             .resizable(true)
-            .default_size(320.0)
-            .min_size(260.0)
+            .default_size(330.0)
+            .min_size(270.0)
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 ui.heading("quickhdr");
@@ -390,6 +764,7 @@ impl eframe::App for QuickHdrApp {
                 });
                 ui.add_space(6.0);
 
+                let mut auto_load = false;
                 match self.mode {
                     SourceMode::Build => {
                         ui.label("Windows build");
@@ -436,6 +811,7 @@ impl eframe::App for QuickHdrApp {
                             {
                                 self.pe_path = path.display().to_string();
                                 self.arch = ArchChoice::Auto;
+                                auto_load = true;
                             }
                         });
                         ui.add_space(4.0);
@@ -470,6 +846,7 @@ impl eframe::App for QuickHdrApp {
                                     .pick_file()
                             {
                                 self.pdb_path = path.display().to_string();
+                                auto_load = true;
                             }
                         });
                         ui.add_space(4.0);
@@ -488,16 +865,12 @@ impl eframe::App for QuickHdrApp {
                         });
                     }
                 }
+                if auto_load {
+                    self.start_load_types(&ctx);
+                }
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("Types (comma, space, or newline separated)").strong());
-                ui.add(
-                    TextEdit::multiline(&mut self.types_input)
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("_EPROCESS\n_ETHREAD\n_PEB"),
-                );
+                self.show_type_picker(ui, &ctx);
 
                 ui.add_space(8.0);
                 ui.checkbox(&mut self.include_offsets, "Offset comments");
@@ -527,7 +900,7 @@ impl eframe::App for QuickHdrApp {
 
                 ui.add_space(10.0);
                 let btn = egui::Button::new(RichText::new(if self.running {
-                    "Generating..."
+                    "Working..."
                 } else {
                     "Generate  (Ctrl+Enter)"
                 }))
@@ -545,6 +918,14 @@ impl eframe::App for QuickHdrApp {
                     }
                     ui.label(RichText::new(&self.status).small().weak());
                 });
+
+                if !self.loaded_pdb_label.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Loaded: {}", self.loaded_pdb_label))
+                            .small()
+                            .weak(),
+                    );
+                }
 
                 if let Some(err) = &self.error {
                     ui.add_space(6.0);
@@ -564,10 +945,7 @@ impl eframe::App for QuickHdrApp {
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                let copy_label = if self
-                    .copied_until
-                    .is_some_and(|t| Instant::now() < t)
-                {
+                let copy_label = if self.copied_until.is_some_and(|t| Instant::now() < t) {
                     "Copied"
                 } else {
                     "Copy"
@@ -605,8 +983,7 @@ impl eframe::App for QuickHdrApp {
             if self.output_lines.is_empty() {
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        RichText::new("Pick a build, PE image, or PDB and hit Generate.")
-                            .weak(),
+                        RichText::new("Pick a build, PE image, or PDB and hit Generate.").weak(),
                     );
                 });
                 return;
@@ -634,7 +1011,7 @@ impl eframe::App for QuickHdrApp {
                     for row_idx in row_range {
                         let line_idx = filtered_indices[row_idx];
                         let line = &self.output_lines[line_idx];
-                        let job = highlight_c_line(line, &font_id, !needle.is_empty());
+                        let job = highlight_c_line(line, &font_id);
                         ui.label(job);
                     }
                 });
@@ -642,7 +1019,7 @@ impl eframe::App for QuickHdrApp {
     }
 }
 
-fn highlight_c_line(line: &str, font: &egui::FontId, _matched: bool) -> LayoutJob {
+fn highlight_c_line(line: &str, font: &egui::FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
     let trimmed = line.trim_start();
     let fg_normal = Color32::from_rgb(220, 224, 232);
@@ -667,7 +1044,6 @@ fn highlight_c_line(line: &str, font: &egui::FontId, _matched: bool) -> LayoutJo
         return job;
     }
 
-    // Split trailing /* ... */ comment cleanly for fast, readable coloring.
     let (code, comment) = if let Some(idx) = line.find("/*") {
         (&line[..idx], Some(&line[idx..]))
     } else {

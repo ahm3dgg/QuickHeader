@@ -166,6 +166,14 @@ pub fn resolve_pdb_source(
     }
 }
 
+pub use crate::codegen::TypeEntry;
+
+pub fn list_types_from_pdb_bytes(pdb_bytes: &[u8]) -> Result<Vec<TypeEntry>> {
+    let mut pdb = PDB::open(std::io::Cursor::new(pdb_bytes))
+        .context("failed to parse PDB container")?;
+    codegen::list_types(&mut pdb)
+}
+
 pub fn generate_from_pdb_bytes(
     pdb_bytes: &[u8],
     pdb_path: PathBuf,

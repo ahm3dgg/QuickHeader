@@ -60,6 +60,82 @@ struct BitfieldInfo {
     storage_size: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct TypeEntry {
+    pub kind: &'static str,
+    pub name: String,
+    pub name_lower: String,
+}
+
+/// Fast-path scan of named structs, unions, and enums in the TPI stream.
+/// Filters by `raw_kind()` before parsing so non-UDT records are skipped completely.
+pub fn list_types<'s, S: Source<'s> + 's>(pdb: &mut PDB<'s, S>) -> Result<Vec<TypeEntry>> {
+    let tpi = pdb
+        .type_information()
+        .context("failed to read TPI stream from PDB")?;
+    let mut iter = tpi.iter();
+    let est = tpi.len() / 8;
+    let mut seen_structs: HashSet<String> = HashSet::with_capacity(est);
+    let mut seen_unions: HashSet<String> = HashSet::with_capacity(est / 4);
+    let mut seen_enums: HashSet<String> = HashSet::with_capacity(est / 4);
+
+    while let Some(typ) = iter.next().context("failed while iterating TPI records")? {
+        if !is_named_type_kind(typ.raw_kind()) {
+            continue;
+        }
+        match typ.parse() {
+            Ok(TypeData::Class(c)) => {
+                let name = c.name.to_string();
+                if !name.is_empty() && !is_anonymous_name(&name) && !seen_structs.contains(name.as_ref()) {
+                    seen_structs.insert(name.into_owned());
+                }
+            }
+            Ok(TypeData::Union(u)) => {
+                let name = u.name.to_string();
+                if !name.is_empty() && !is_anonymous_name(&name) && !seen_unions.contains(name.as_ref()) {
+                    seen_unions.insert(name.into_owned());
+                }
+            }
+            Ok(TypeData::Enumeration(e)) => {
+                let name = e.name.to_string();
+                if !name.is_empty() && !is_anonymous_name(&name) && !seen_enums.contains(name.as_ref()) {
+                    seen_enums.insert(name.into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut entries: Vec<TypeEntry> =
+        Vec::with_capacity(seen_structs.len() + seen_unions.len() + seen_enums.len());
+    for name in seen_structs {
+        let name_lower = name.to_ascii_lowercase();
+        entries.push(TypeEntry {
+            kind: "struct",
+            name,
+            name_lower,
+        });
+    }
+    for name in seen_unions {
+        let name_lower = name.to_ascii_lowercase();
+        entries.push(TypeEntry {
+            kind: "union",
+            name,
+            name_lower,
+        });
+    }
+    for name in seen_enums {
+        let name_lower = name.to_ascii_lowercase();
+        entries.push(TypeEntry {
+            kind: "enum",
+            name,
+            name_lower,
+        });
+    }
+    entries.sort_unstable_by(|a, b| a.name_lower.cmp(&b.name_lower).then_with(|| a.kind.cmp(b.kind)));
+    Ok(entries)
+}
+
 pub fn generate_headers<'s, S: Source<'s> + 's>(
     pdb: &mut PDB<'s, S>,
     requested_types: &[String],
