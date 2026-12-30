@@ -4,8 +4,9 @@
 > **Disclaimer:** This project is vibe coded with Antigravity using Gemini Helium (high effort).
 
 Pulls Windows type definitions out of Microsoft Symbol Server PDBs by build number and spits out a single self-contained C header.
-
 No `#include`s, no SDK headers needed. Works anywhere you can feed C types (debuggers, disassemblers, MSVC, Clang, C parsers).
+
+<img width="1312" height="963" alt="quickheader-gui_FLOmkE664s" src="https://github.com/user-attachments/assets/6a79dd4c-871b-4ac5-a736-170a75230fe7" />
 
 ## Build
 
