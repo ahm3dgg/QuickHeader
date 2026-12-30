@@ -37,8 +37,8 @@ mod pal {
     pub const EDITOR_LINE_HI: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
     pub const EDITOR_LINENO: Color32 = Color32::from_rgb(0x6e, 0x76, 0x81);
     pub const EDITOR_LINENO_ACT: Color32 = Color32::from_rgb(0xc6, 0xc6, 0xc6);
-    pub const EDITOR_FIND_BG: Color32 = Color32::from_rgb(0x4d, 0x3b, 0x1b);
-    pub const EDITOR_FIND_ACT: Color32 = Color32::from_rgb(0x8f, 0x62, 0x1e);
+    pub const EDITOR_FIND_BG: Color32 = Color32::from_rgb(0x47, 0x38, 0x1d);
+    pub const EDITOR_FIND_ACT: Color32 = Color32::from_rgb(0xd4, 0x94, 0x2a);
     pub const EDITOR_GUIDE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
     pub const EDITOR_GUIDE_ACT: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
 
@@ -2102,6 +2102,8 @@ impl eframe::App for QuickHdrApp {
                                     state.store(ui.ctx(), editor_id);
                                 }
 
+                                let mut pending_v_scroll: Option<Rect> = None;
+
                                 let h_out = ScrollArea::horizontal()
                                     .id_salt("editor_hscroll")
                                     .auto_shrink([false, false])
@@ -2149,11 +2151,26 @@ impl eframe::App for QuickHdrApp {
                                             ln
                                         });
 
-                                        // Scroll to active search match when requested
-                                        if let Some((ms, _)) = jump_target {
-                                            let mrect = edit_out.galley.pos_from_cursor(egui::text::CCursor::new(ms));
-                                            let world_rect = mrect.translate(edit_out.galley_pos.to_vec2()).expand2(Vec2::new(40.0, 60.0));
-                                            ui.scroll_to_rect(world_rect, Some(Align::Center));
+                                        // Scroll to active search match:
+                                        // - Horizontal scroll target goes to THIS inner hscroll `ui`
+                                        // - Vertical scroll target MUST go to the OUTER vscroll `ui`
+                                        //   (inner ScrollArea swallows both axes of scroll_target!)
+                                        if let Some((ms, me)) = jump_target {
+                                            let m_start = edit_out.galley.pos_from_cursor(egui::text::CCursor::new(ms));
+                                            let m_end = edit_out.galley.pos_from_cursor(egui::text::CCursor::new(me));
+                                            let y_min = (edit_out.galley_pos.y + m_start.min.y).min(edit_out.galley_pos.y + m_end.min.y);
+                                            let y_max = (edit_out.galley_pos.y + m_start.max.y).max(edit_out.galley_pos.y + m_end.max.y);
+                                            let x_min = (edit_out.galley_pos.x + m_start.min.x).min(edit_out.galley_pos.x + m_end.min.x);
+                                            let x_max = (edit_out.galley_pos.x + m_start.max.x).max(edit_out.galley_pos.x + m_end.max.x);
+                                            let h_rect = Rect::from_min_max(
+                                                Pos2::new(x_min - 32.0, y_min),
+                                                Pos2::new(x_max + 32.0, y_max),
+                                            );
+                                            ui.scroll_to_rect(h_rect, Some(Align::Center));
+                                            pending_v_scroll = Some(Rect::from_min_max(
+                                                Pos2::new(gutter_left, y_min - 24.0),
+                                                Pos2::new(gutter_left + 10.0, y_max + 24.0),
+                                            ));
                                         }
 
                                         // Paint vertical indent guide lines (VSCode style)
@@ -2223,6 +2240,9 @@ impl eframe::App for QuickHdrApp {
                                     });
 
                                 let (edit_out, active_line_0) = h_out.inner;
+                                if let Some(v_rect) = pending_v_scroll {
+                                    ui.scroll_to_rect(v_rect, Some(Align::Center));
+                                }
                                 if !read_only && edit_out.response.changed() {
                                     text_changed = true;
                                 }
@@ -2517,7 +2537,14 @@ fn append_highlighted_line(
             }
             let os = hs.max(cur);
             let oe = he.min(span_end);
-            let mut fmt = egui::TextFormat::simple(font.clone(), Color32::WHITE);
+            let mut fmt = egui::TextFormat::simple(
+                font.clone(),
+                if is_active {
+                    Color32::from_rgb(0x14, 0x14, 0x14)
+                } else {
+                    Color32::from_rgb(0xf0, 0xe8, 0xd4)
+                },
+            );
             fmt.background = if is_active {
                 pal::EDITOR_FIND_ACT
             } else {
