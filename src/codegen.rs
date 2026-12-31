@@ -1572,9 +1572,15 @@ impl<'a, 't> Generator<'a, 't> {
         if list.arguments.is_empty() {
             return "void".to_string();
         }
-        let mut parts = Vec::with_capacity(list.arguments.len());
-        for arg in list.arguments {
-            parts.push(self.format_declarator(arg, ""));
+        let count = list.arguments.len();
+        let mut parts = Vec::with_capacity(count);
+        for (i, arg) in list.arguments.into_iter().enumerate() {
+            // A trailing TypeIndex(0) (T_NOTYPE) marks a variadic function
+            if i + 1 == count && arg == TypeIndex(0) {
+                parts.push("...".to_string());
+            } else {
+                parts.push(self.format_declarator(arg, ""));
+            }
         }
         parts.join(", ")
     }
